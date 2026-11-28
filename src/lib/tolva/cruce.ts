@@ -68,7 +68,7 @@ export const fueraDeRango = (t: Pick<TurnoCafe, 'diferencia' | 'esperado'>) =>
 
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 /** Insumo de café en grano o molido (no descafeinado, no "cafetera") */
-const esInsumoCafe = (nombre: string, unidad: string) =>
+export const esInsumoCafe = (nombre: string, unidad: string) =>
   ['kg', 'g'].includes(unidad) && /^cafe(\s|$)/.test(sinTildes(nombre).trim()) && !sinTildes(nombre).includes('descaf')
 /** Respaldo por nombre del plato */
 const NOMBRES_CAFE = /\b(cafe|espresso|cortado|latte|capp?uccino|americano|flat white|piccolo|lungo|mocc?a|moka|aerocano|ice black|ice flat)\b/
