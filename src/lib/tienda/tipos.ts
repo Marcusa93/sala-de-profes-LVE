@@ -52,6 +52,27 @@ export type Producto = {
   disponible: boolean
   opciones: Opcion[]
   max_por_pedido: number
+  /** Foto del producto (bucket público 'tienda'). null: la web usa su dibujo. */
+  imagen_url: string | null
+}
+
+export const TIPOS_PROMO = ['porcentaje', 'monto', 'envio_gratis', 'lleva_paga'] as const
+export type TipoPromo = (typeof TIPOS_PROMO)[number]
+
+/** Promo automática que la web muestra (las de código no se publican). */
+export type PromoPublica = {
+  id: string
+  nombre: string
+  descripcion: string | null
+  tipo: TipoPromo
+  /** % (porcentaje) o pesos (monto). */
+  valor: number
+  lleva: number | null
+  paga: number | null
+  /** null = vale para todo el pedido. */
+  producto_id: string | null
+  min_unidades: number
+  hasta: string | null
 }
 
 export type DatosPago = {
@@ -94,6 +115,10 @@ export type Catalogo = {
   envio: DatosEnvio
   /** Horas que se reserva un pedido sin pagar antes de cancelarse. */
   vencimiento_horas: number
+  /** Promos automáticas vigentes. Se aplica una por pedido: la que más descuenta. */
+  promos: PromoPublica[]
+  /** Si hay códigos de descuento vigentes (la web muestra el campo). */
+  acepta_codigos: boolean
 }
 
 /* ------------------------------------------------------------------ */
@@ -133,6 +158,8 @@ export type VentaPublica = {
     seguimiento_url: string | null
     enviado_at: string | null
   }
+  /** Descuento aplicado (ya restado del total). null si no hubo. */
+  descuento: { monto: number; promo: string | null } | null
 }
 
 /** Teléfono argentino tal como lo escribe la gente: "381 555-1234", "+54 9 381 5551234". */
@@ -167,6 +194,8 @@ export type CrearVentaBody = {
   origen: 'landing'
   /** Opcional: sin entrega es retiro en el local. */
   entrega?: Entrega
+  /** Código de descuento que escribió el cliente (opcional). */
+  codigo_promo?: string | null
 }
 
 /** Respuesta 201 (o 200 si es una repetición idempotente) */
@@ -252,6 +281,29 @@ export type TiendaProductoRow = {
   orden: number
   created_at: string
   updated_at: string
+  // 20261208_tienda_productos_promos.sql
+  imagen_url?: string | null
+  activo?: boolean
+}
+
+export type TiendaPromoRow = {
+  id: string
+  nombre: string
+  descripcion: string | null
+  tipo: TipoPromo
+  valor: Numerico
+  lleva: number | null
+  paga: number | null
+  producto_id: string | null
+  codigo: string | null
+  min_unidades: number
+  desde: string | null
+  hasta: string | null
+  activa: boolean
+  usos_max: number | null
+  usos: number
+  created_at: string
+  updated_at: string
 }
 
 export type TiendaVentaRow = {
@@ -285,6 +337,10 @@ export type TiendaVentaRow = {
   seguimiento_url?: string | null
   enviado_at?: string | null
   enviado_por?: string | null
+  // Promos (20261208_tienda_productos_promos.sql)
+  descuento?: Numerico
+  promo_nombre?: string | null
+  codigo_promo?: string | null
 }
 
 export type TiendaVentaItemRow = {
@@ -336,6 +392,9 @@ export type VentaStaff = {
   seguimiento_url: string | null
   enviado_at: string | null
   enviado_por_nombre: string | null
+  descuento: number
+  promo_nombre: string | null
+  codigo_promo: string | null
 }
 
 /** GET /api/tienda/ventas */
@@ -362,6 +421,39 @@ export type ProductoStaff = {
   disponible: boolean
   max_por_pedido: number
   orden: number
+  imagen_url: string | null
+  activo: boolean
+  /** Tiene opciones (como la molienda del café). */
+  con_opciones: boolean
+}
+
+/** Promo como la ve el equipo (incluye las de código y las vencidas). */
+export type PromoStaff = Omit<TiendaPromoRow, 'valor'> & { valor: number; producto_nombre: string | null }
+
+/** Body de POST /api/tienda/promos y PATCH /api/tienda/promos/[id] */
+export type PromoBody = {
+  nombre?: string
+  descripcion?: string | null
+  tipo?: TipoPromo
+  valor?: number
+  lleva?: number | null
+  paga?: number | null
+  producto_id?: string | null
+  codigo?: string | null
+  min_unidades?: number
+  desde?: string | null
+  hasta?: string | null
+  activa?: boolean
+  usos_max?: number | null
+}
+
+/** Body de POST /api/tienda/productos */
+export type NuevoProductoBody = {
+  nombre: string
+  descripcion?: string | null
+  presentacion?: string | null
+  precio: number
+  max_por_pedido?: number
 }
 
 /** GET y PATCH /api/tienda/config */
@@ -388,6 +480,8 @@ export type ConfigPatchBody = {
     disponible?: boolean
     nombre?: string
     descripcion?: string | null
+    presentacion?: string | null
     max_por_pedido?: number
+    activo?: boolean
   }>
 }

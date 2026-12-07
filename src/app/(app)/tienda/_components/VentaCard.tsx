@@ -171,6 +171,12 @@ export function VentaCard({ venta, esManager, ahora, onAccion }: Props) {
         ))}
       </ul>
 
+      {venta.descuento > 0 && (
+        <p className="mx-4 mt-2 rounded-xl bg-[#fdf6ec] px-3 py-2 text-xs text-[#3d2c24]">
+          Promo {venta.promo_nombre ?? ''}{venta.codigo_promo ? ` (código ${venta.codigo_promo})` : ''}: −{fmtPesos(venta.descuento)}
+        </p>
+      )}
+
       {conEnvio && (
         <div className="mx-4 mt-2 rounded-xl bg-[#eaf2fb] px-3 py-2 text-xs text-[#3d2c24]">
           <p className="flex items-start gap-1.5 font-semibold">

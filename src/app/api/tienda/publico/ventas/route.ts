@@ -37,13 +37,10 @@ export async function POST(request: Request) {
     const admin = tiendaAdmin()
     const { token, hash } = generarToken()
 
-    // Con envío va por tienda_crear_venta_v2 (20261207_tienda_envios.sql), que
-    // suma el costo de envío. Retiro: la función original, así la tienda anda
-    // aunque esa migración todavía no haya corrido.
-    const { entrega, ...pedido } = validacion.data
-    const conEnvio = entrega?.tipo === 'envio'
-    const { data, error } = await admin.rpc(conEnvio ? 'tienda_crear_venta_v2' : 'tienda_crear_venta', {
-      p_venta: conEnvio ? { ...pedido, entrega } : pedido,
+    // tienda_crear_venta_v2 (20261208_tienda_productos_promos.sql) suma el envío
+    // y aplica la mejor promo (o el código del cliente), todo con precios de esta base.
+    const { data, error } = await admin.rpc('tienda_crear_venta_v2', {
+      p_venta: validacion.data,
       p_prefijo: prefijoCodigo(),
       p_token_hash: hash,
     })

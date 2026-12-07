@@ -167,6 +167,17 @@ export function validarCrearVenta(body: unknown): ResultadoValidacion<CrearVenta
     }
   }
 
+  // código de descuento (opcional): letras, números y guiones
+  let codigoPromo: string | null = null
+  if (body.codigo_promo !== undefined && body.codigo_promo !== null) {
+    if (typeof body.codigo_promo !== 'string') return falla('Revisá el código de descuento.', 'codigo_promo')
+    const c = body.codigo_promo.trim().toUpperCase()
+    if (c.length > 0) {
+      if (!/^[A-Z0-9-]{3,30}$/.test(c)) return falla('Revisá el código de descuento.', 'codigo_promo')
+      codigoPromo = c
+    }
+  }
+
   return {
     ok: true,
     data: {
@@ -176,6 +187,7 @@ export function validarCrearVenta(body: unknown): ResultadoValidacion<CrearVenta
       nota,
       origen: 'landing',
       ...(entrega ? { entrega } : {}),
+      ...(codigoPromo ? { codigo_promo: codigoPromo } : {}),
     },
   }
 }

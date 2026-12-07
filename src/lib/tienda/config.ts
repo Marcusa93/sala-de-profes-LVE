@@ -5,11 +5,18 @@ import type {
   DatosPago,
   DatosRetiro,
   Opcion,
+  NuevoProductoBody,
   Producto,
   ProductoStaff,
+  PromoBody,
+  PromoPublica,
+  PromoStaff,
   TiendaConfig,
   TiendaProductoRow,
+  TiendaPromoRow,
+  TipoPromo,
 } from './tipos'
+import { TIPOS_PROMO } from './tipos'
 
 // ---------------------------------------------------------------------------
 // Tienda web — configuración (app_settings 'tienda') y productos
@@ -111,8 +118,8 @@ export async function leerConfig(admin: TiendaDb): Promise<TiendaConfig> {
 /* Productos                                                           */
 /* ------------------------------------------------------------------ */
 
-export const COLUMNAS_PRODUCTO =
-  'id, slug, nombre, descripcion, presentacion, precio, disponible, opciones, max_por_pedido, orden, created_at, updated_at'
+// '*': imagen_url y activo (20261208) llegan si existen. Lee siempre service_role.
+export const COLUMNAS_PRODUCTO = '*'
 
 /**
  * Opciones con la forma del contrato. Se descartan las mal armadas (sin id,
@@ -172,9 +179,10 @@ export function aProductoPublico(row: TiendaProductoRow): Producto {
     descripcion: row.descripcion,
     presentacion: row.presentacion,
     precio: precioOk ? precio : 0,
-    disponible: Boolean(row.disponible) && precioOk && opcionesCrudasValidas(row.opciones),
+    disponible: Boolean(row.disponible) && row.activo !== false && precioOk && opcionesCrudasValidas(row.opciones),
     opciones: normalizarOpciones(row.opciones),
     max_por_pedido: maxPorPedido(row.max_por_pedido),
+    imagen_url: row.imagen_url ?? null,
   }
 }
 
@@ -190,6 +198,9 @@ export function aProductoStaff(row: TiendaProductoRow): ProductoStaff {
     disponible: Boolean(row.disponible),
     max_por_pedido: maxPorPedido(row.max_por_pedido),
     orden: row.orden,
+    imagen_url: row.imagen_url ?? null,
+    activo: row.activo !== false,
+    con_opciones: normalizarOpciones(row.opciones).length > 0,
   }
 }
 
@@ -483,8 +494,9 @@ export function auditoriaCambioCobro(
 
 export type CambioProducto = {
   id: string
-  cambios: Partial<Pick<TiendaProductoRow, 'nombre' | 'descripcion' | 'disponible' | 'max_por_pedido'>> & {
+  cambios: Partial<Pick<TiendaProductoRow, 'nombre' | 'descripcion' | 'presentacion' | 'disponible' | 'max_por_pedido'>> & {
     precio?: number
+    activo?: boolean
   }
 }
 
@@ -539,6 +551,15 @@ export function validarPatchProductos(
     if (!desc.ok) return desc
     if (desc.cambia && desc.valor !== actual.descripcion) cambios.descripcion = desc.valor
 
+    const pres = textoOpcional(p.presentacion, `${base}.presentacion`, 40)
+    if (!pres.ok) return pres
+    if (pres.cambia && pres.valor !== actual.presentacion) cambios.presentacion = pres.valor
+
+    if (p.activo !== undefined) {
+      if (typeof p.activo !== 'boolean') return { ok: false, error: 'Tiene que ser sí o no.', campo: `${base}.activo` }
+      if (p.activo !== (actual.activo !== false)) cambios.activo = p.activo
+    }
+
     if (p.max_por_pedido !== undefined) {
       const m = p.max_por_pedido
       if (typeof m !== 'number' || !Number.isInteger(m) || m < 1 || m > 20) {
@@ -558,6 +579,223 @@ export function validarPatchProductos(
     }
 
     if (Object.keys(cambios).length > 0) out.push({ id: p.id, cambios })
+  }
+  return { ok: true, data: out }
+}
+
+/* ------------------------------------------------------------------ */
+/* Productos nuevos                                                    */
+/* ------------------------------------------------------------------ */
+
+/** "Box Día del Padre" → "box-dia-del-padre" */
+export function slugDe(nombre: string): string {
+  return (
+    nombre
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || 'producto'
+  )
+}
+
+export function validarNuevoProducto(body: unknown): Ok<Required<NuevoProductoBody>> | Fallo {
+  if (!esObjeto(body)) return { ok: false, error: 'Producto mal armado.', campo: 'producto' }
+  const nombre = typeof body.nombre === 'string' ? body.nombre.trim().replace(/\s+/g, ' ') : ''
+  if (nombre.length < 2 || nombre.length > 80) {
+    return { ok: false, error: 'El nombre va de 2 a 80 caracteres.', campo: 'nombre' }
+  }
+  const desc = textoOpcional(body.descripcion, 'descripcion', 300)
+  if (!desc.ok) return desc
+  const pres = textoOpcional(body.presentacion, 'presentacion', 40)
+  if (!pres.ok) return pres
+  const precio = body.precio
+  if (typeof precio !== 'number' || !Number.isFinite(precio) || precio < 0 || precio > 10_000_000) {
+    return { ok: false, error: 'Precio inválido.', campo: 'precio' }
+  }
+  const max = body.max_por_pedido ?? 6
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > 20) {
+    return { ok: false, error: 'El máximo por pedido va de 1 a 20.', campo: 'max_por_pedido' }
+  }
+  return {
+    ok: true,
+    data: {
+      nombre,
+      descripcion: desc.cambia ? desc.valor : null,
+      presentacion: pres.cambia ? pres.valor : null,
+      precio: Math.round(precio * 100) / 100,
+      max_por_pedido: max,
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Promos                                                              */
+/* ------------------------------------------------------------------ */
+
+function vigente(p: TiendaPromoRow, ahora = Date.now()): boolean {
+  return (
+    p.activa &&
+    (!p.desde || new Date(p.desde).getTime() <= ahora) &&
+    (!p.hasta || new Date(p.hasta).getTime() > ahora) &&
+    (p.usos_max === null || p.usos < p.usos_max)
+  )
+}
+
+export async function leerPromos(admin: TiendaDb): Promise<TiendaPromoRow[]> {
+  const { data, error } = await admin.from('tienda_promos').select('*').order('created_at', { ascending: false })
+  if (error) throw error
+  return (data ?? []) as unknown as TiendaPromoRow[]
+}
+
+/**
+ * Promos para la web: las automáticas vigentes y si hay algún código vigente.
+ * Si la tabla todavía no existe (falta la migración 20261208), sin promos.
+ */
+export async function promosParaCatalogo(admin: TiendaDb): Promise<{ promos: PromoPublica[]; acepta_codigos: boolean }> {
+  let filas: TiendaPromoRow[]
+  try {
+    filas = await leerPromos(admin)
+  } catch {
+    return { promos: [], acepta_codigos: false }
+  }
+  const vig = filas.filter((p) => vigente(p))
+  return {
+    promos: vig
+      .filter((p) => !p.codigo)
+      .map((p) => ({
+        id: p.id,
+        nombre: p.nombre,
+        descripcion: p.descripcion,
+        tipo: p.tipo,
+        valor: Number(p.valor) || 0,
+        lleva: p.lleva,
+        paga: p.paga,
+        producto_id: p.producto_id,
+        min_unidades: p.min_unidades,
+        hasta: p.hasta,
+      })),
+    acepta_codigos: vig.some((p) => Boolean(p.codigo)),
+  }
+}
+
+export function aPromoStaff(p: TiendaPromoRow, productos: Map<string, string>): PromoStaff {
+  return {
+    ...p,
+    valor: Number(p.valor) || 0,
+    producto_nombre: p.producto_id ? productos.get(p.producto_id) ?? 'Producto borrado' : null,
+  }
+}
+
+const CODIGO_PROMO_REGEX = /^[A-Z0-9-]{3,30}$/
+
+function fechaOpcional(v: unknown, campo: string): { ok: true; valor: string | null } | Fallo {
+  if (v === null || v === undefined || v === '') return { ok: true, valor: null }
+  if (typeof v !== 'string' || Number.isNaN(new Date(v).getTime())) {
+    return { ok: false, error: 'Fecha inválida.', campo }
+  }
+  return { ok: true, valor: new Date(v).toISOString() }
+}
+
+/**
+ * Valida una promo. `actual` = la promo que se edita (null si es nueva): se
+ * combinan los cambios con lo que ya tenía y se valida el resultado completo.
+ */
+export function validarPromo(
+  body: unknown,
+  actual: TiendaPromoRow | null,
+  productos: TiendaProductoRow[],
+): Ok<Record<string, unknown>> | Fallo {
+  if (!esObjeto(body)) return { ok: false, error: 'Promo mal armada.', campo: 'promo' }
+  const b = body as PromoBody & Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  const tiene = (k: keyof PromoBody) => b[k] !== undefined
+
+  if (tiene('nombre') || !actual) {
+    const n = typeof b.nombre === 'string' ? b.nombre.trim().replace(/\s+/g, ' ') : ''
+    if (n.length < 2 || n.length > 80) return { ok: false, error: 'Poné un nombre (2 a 80 caracteres).', campo: 'nombre' }
+    out.nombre = n
+  }
+  const desc = textoOpcional(b.descripcion, 'descripcion', 300)
+  if (!desc.ok) return desc
+  if (desc.cambia) out.descripcion = desc.valor
+
+  if (tiene('tipo') || !actual) {
+    if (!(TIPOS_PROMO as readonly string[]).includes(b.tipo as string)) {
+      return { ok: false, error: 'Elegí el tipo de promo.', campo: 'tipo' }
+    }
+    out.tipo = b.tipo
+  }
+  const tipo = (out.tipo ?? actual?.tipo) as TipoPromo
+
+  for (const k of ['valor'] as const) {
+    if (tiene(k)) {
+      const v = b[k]
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 10_000_000) {
+        return { ok: false, error: 'Valor inválido.', campo: k }
+      }
+      out[k] = Math.round(v * 100) / 100
+    }
+  }
+  for (const k of ['lleva', 'paga', 'usos_max'] as const) {
+    if (tiene(k)) {
+      const v = b[k]
+      if (v === null) out[k] = null
+      else if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 100_000) {
+        return { ok: false, error: 'Tiene que ser un número entero.', campo: k }
+      } else out[k] = v
+    }
+  }
+  if (tiene('min_unidades')) {
+    const v = b.min_unidades
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 50) {
+      return { ok: false, error: 'El mínimo va de 1 a 50 unidades.', campo: 'min_unidades' }
+    }
+    out.min_unidades = v
+  }
+  if (tiene('producto_id')) {
+    if (b.producto_id === null || b.producto_id === '') out.producto_id = null
+    else if (typeof b.producto_id !== 'string' || !productos.some((p) => p.id === b.producto_id)) {
+      return { ok: false, error: 'Ese producto no existe.', campo: 'producto_id' }
+    } else out.producto_id = b.producto_id
+  }
+  if (tiene('codigo')) {
+    const c = typeof b.codigo === 'string' ? b.codigo.trim().toUpperCase() : ''
+    if (c === '') out.codigo = null
+    else if (!CODIGO_PROMO_REGEX.test(c)) {
+      return { ok: false, error: 'El código va de 3 a 30 letras, números o guiones (sin espacios).', campo: 'codigo' }
+    } else out.codigo = c
+  }
+  for (const k of ['desde', 'hasta'] as const) {
+    if (tiene(k)) {
+      const f = fechaOpcional(b[k], k)
+      if (!f.ok) return f
+      out[k] = f.valor
+    }
+  }
+  if (tiene('activa')) {
+    if (typeof b.activa !== 'boolean') return { ok: false, error: 'Tiene que ser sí o no.', campo: 'activa' }
+    out.activa = b.activa
+  }
+
+  // Validación del resultado completo
+  const valor = (out.valor ?? (actual ? Number(actual.valor) : 0)) as number
+  const lleva = (out.lleva !== undefined ? out.lleva : actual?.lleva ?? null) as number | null
+  const paga = (out.paga !== undefined ? out.paga : actual?.paga ?? null) as number | null
+  if (tipo === 'porcentaje' && !(valor > 0 && valor <= 100)) {
+    return { ok: false, error: 'El porcentaje va de 1 a 100.', campo: 'valor' }
+  }
+  if (tipo === 'monto' && !(valor > 0)) return { ok: false, error: 'Poné cuántos pesos se descuentan.', campo: 'valor' }
+  if (tipo === 'lleva_paga') {
+    if (!lleva || !paga || lleva < 2 || lleva > 20 || paga < 1 || paga >= lleva) {
+      return { ok: false, error: 'En "llevá y pagá", lo que se paga tiene que ser menos de lo que se lleva (ej.: 2x1).', campo: 'lleva' }
+    }
+  }
+  const desde = (out.desde !== undefined ? out.desde : actual?.desde ?? null) as string | null
+  const hasta = (out.hasta !== undefined ? out.hasta : actual?.hasta ?? null) as string | null
+  if (desde && hasta && new Date(hasta) <= new Date(desde)) {
+    return { ok: false, error: 'La fecha de fin tiene que ser después de la de inicio.', campo: 'hasta' }
   }
   return { ok: true, data: out }
 }

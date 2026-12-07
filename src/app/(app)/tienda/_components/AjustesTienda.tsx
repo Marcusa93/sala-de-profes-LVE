@@ -1,8 +1,8 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
-import { AlertTriangle, Check, KeyRound, Loader2, Lock, Save } from 'lucide-react'
+import { AlertTriangle, Camera, Check, ImageOff, KeyRound, Loader2, Lock, Plus, Save, X } from 'lucide-react'
 import { apiFetcher } from '@/lib/swr/fetchers'
 import { errorToast, successToast } from '@/lib/toast-helpers'
 import { cn } from '@/lib/utils'
@@ -81,7 +81,193 @@ function Interruptor({
   )
 }
 
-type ProductoForm = { id: string; nombre: string; presentacion: string | null; precio: string; disponible: boolean; max: string }
+type ProductoForm = {
+  id: string
+  nombre: string
+  presentacion: string
+  descripcion: string
+  precio: string
+  disponible: boolean
+  max: string
+  activo: boolean
+  imagen_url: string | null
+  con_opciones: boolean
+}
+
+function aForm(p: ProductoStaff): ProductoForm {
+  return {
+    id: p.id,
+    nombre: p.nombre,
+    presentacion: p.presentacion ?? '',
+    descripcion: p.descripcion ?? '',
+    precio: p.precio > 0 ? String(p.precio) : '',
+    disponible: p.disponible,
+    max: String(p.max_por_pedido),
+    activo: p.activo,
+    imagen_url: p.imagen_url,
+    con_opciones: p.con_opciones,
+  }
+}
+
+/** Foto del producto: se sube apenas se elige (no espera a "Guardar ajustes"). */
+function FotoProducto({ producto, onCambio }: { producto: ProductoForm; onCambio: (url: string | null) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [subiendo, setSubiendo] = useState(false)
+
+  async function subir(archivo: File) {
+    setSubiendo(true)
+    try {
+      const form = new FormData()
+      form.append('foto', archivo)
+      const res = await fetch(`/api/tienda/productos/${producto.id}/foto`, { method: 'POST', body: form })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? `Error ${res.status}`)
+      onCambio(json.imagen_url ?? null)
+      successToast('Foto guardada', `Ya se ve en la web: ${producto.nombre}`)
+    } catch (err) {
+      errorToast('No se pudo subir la foto', err)
+    } finally {
+      setSubiendo(false)
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  async function sacar() {
+    setSubiendo(true)
+    try {
+      const res = await fetch(`/api/tienda/productos/${producto.id}/foto`, { method: 'DELETE' })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? `Error ${res.status}`)
+      onCambio(null)
+    } catch (err) {
+      errorToast('No se pudo sacar la foto', err)
+    } finally {
+      setSubiendo(false)
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-3">
+      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#f3efe9]">
+        {producto.imagen_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={producto.imagen_url} alt="" className="size-full object-cover" />
+        ) : (
+          <ImageOff className="size-5 text-[#a39e97]" aria-hidden />
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <input
+          ref={input}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          aria-label={`Foto de ${producto.nombre}`}
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void subir(f)
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => input.current?.click()}
+          disabled={subiendo}
+          className="flex h-9 items-center gap-1.5 rounded-lg bg-[#f3efe9] px-2.5 text-[11px] font-semibold text-[#3d2c24] active:scale-95 disabled:opacity-60"
+        >
+          {subiendo ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Camera className="size-3.5" aria-hidden />}
+          {producto.imagen_url ? 'Cambiar foto' : 'Subir foto'}
+        </button>
+        {producto.imagen_url && (
+          <button
+            type="button"
+            onClick={() => void sacar()}
+            disabled={subiendo}
+            className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold text-[#ea504c] ring-1 ring-[#ea504c]/30 active:scale-95 disabled:opacity-60"
+          >
+            <X className="size-3.5" aria-hidden />
+            Sacar
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Alta rápida de un producto (Box, taza…). Se crea al tocar "Agregar". */
+function NuevoProducto({ onCreado }: { onCreado: (p: ProductoStaff) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [nombre, setNombre] = useState('')
+  const [presentacion, setPresentacion] = useState('')
+  const [precio, setPrecio] = useState('')
+  const [creando, setCreando] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function crear() {
+    setError(null)
+    const p = parsePesos(precio)
+    if (nombre.trim().length < 2) return setError('Poné el nombre del producto.')
+    if (p === null || p <= 0) return setError('Poné el precio (solo números, por ejemplo 25000).')
+    setCreando(true)
+    try {
+      const res = await fetch('/api/tienda/productos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre: nombre.trim(), presentacion: presentacion.trim() || null, precio: p }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? `Error ${res.status}`)
+      onCreado(json.producto as ProductoStaff)
+      successToast('Producto agregado', 'Subile una foto y una descripción, y tocá "Guardar ajustes".')
+      setNombre('')
+      setPresentacion('')
+      setPrecio('')
+      setAbierto(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo agregar.')
+    } finally {
+      setCreando(false)
+    }
+  }
+
+  if (!abierto) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAbierto(true)}
+        className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-[#006d5a] ring-1 ring-[#006d5a]/30 active:scale-95"
+      >
+        <Plus className="size-3.5" aria-hidden />
+        Agregar producto (Box, taza…)
+      </button>
+    )
+  }
+  return (
+    <div className="mt-4 space-y-2 rounded-xl bg-[#faf8f5] p-3">
+      <p className="text-xs font-semibold text-[#3d2c24]">Producto nuevo</p>
+      <Campo label="Nombre">
+        {(id) => <input id={id} value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} placeholder="Box Desayuno" className={INPUT} />}
+      </Campo>
+      <div className="grid grid-cols-2 gap-2">
+        <Campo label="Presentación">
+          {(id) => <input id={id} value={presentacion} onChange={(e) => setPresentacion(e.target.value)} maxLength={40} placeholder="Para 2" className={INPUT} />}
+        </Campo>
+        <Campo label="Precio">
+          {(id) => <input id={id} value={precio} onChange={(e) => setPrecio(e.target.value)} inputMode="decimal" placeholder="25000" className={INPUT} />}
+        </Campo>
+      </div>
+      {error && <p className="text-xs font-semibold text-[#ea504c]">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={() => setAbierto(false)} disabled={creando} className="flex h-11 flex-1 items-center justify-center rounded-xl bg-[#f3efe9] text-xs font-semibold text-[#7d6c64]">
+          Cancelar
+        </button>
+        <button type="button" onClick={() => void crear()} disabled={creando} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#006d5a] text-xs font-semibold text-white disabled:opacity-60">
+          {creando ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Plus className="size-3.5" aria-hidden />}
+          Agregar
+        </button>
+      </div>
+    </div>
+  )
+}
 
 function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuardado: (d: RespuestaConfigStaff) => void }) {
   const c = datos.config
@@ -107,16 +293,7 @@ function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuar
   const [envioCosto, setEnvioCosto] = useState(c.envio.costo > 0 ? String(c.envio.costo) : '')
   const [envioZona, setEnvioZona] = useState(c.envio.zona ?? '')
   const [envioIndicaciones, setEnvioIndicaciones] = useState(c.envio.indicaciones ?? '')
-  const [productos, setProductos] = useState<ProductoForm[]>(() =>
-    datos.productos.map((p: ProductoStaff) => ({
-      id: p.id,
-      nombre: p.nombre,
-      presentacion: p.presentacion,
-      precio: p.precio > 0 ? String(p.precio) : '',
-      disponible: p.disponible,
-      max: String(p.max_por_pedido),
-    })),
-  )
+  const [productos, setProductos] = useState<ProductoForm[]>(() => datos.productos.map(aForm))
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -134,7 +311,15 @@ function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuar
         setError(`Revisá el precio de "${p.nombre}": solo números (por ejemplo 9500).`)
         return
       }
-      productosBody.push({ id: p.id, precio, disponible: p.disponible, max_por_pedido: Number(p.max) })
+      productosBody.push({
+        id: p.id,
+        precio,
+        disponible: p.disponible,
+        max_por_pedido: Number(p.max),
+        descripcion: p.descripcion.trim() || null,
+        presentacion: p.presentacion.trim() || null,
+        activo: p.activo,
+      })
     }
     const costoEnvio = envioCosto.trim() === '' ? 0 : parsePesos(envioCosto)
     if (costoEnvio === null) {
@@ -221,7 +406,7 @@ function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuar
             <span>Conexión con la web configurada (TIENDA_API_SECRET cargado).</span>
           ) : (
             <span className="font-semibold text-[#ea504c]">
-              Falta TIENDA_API_SECRET en Vercel: la web no puede crear ventas en esta sucursal.
+              Falta TIENDA_API_SECRET en la VPS (/etc/salaprofeslve/app.env): la web no puede crear ventas en esta sucursal.
             </span>
           )}
         </p>
@@ -269,8 +454,22 @@ function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuar
               <div key={p.id} className="space-y-2 border-t border-[#f5f0ea] pt-3 first:border-t-0 first:pt-0">
                 <p className="text-sm font-semibold text-[#3d2c24]">
                   {p.nombre}
-                  {p.presentacion && <span className="font-normal text-[#a39e97]"> · {p.presentacion}</span>}
+                  {!p.activo && <span className="font-normal text-[#ea504c]"> · no se muestra en la web</span>}
                 </p>
+                <FotoProducto producto={p} onCambio={(url) => cambiarProducto(p.id, { imagen_url: url })} />
+                <div className="grid grid-cols-2 gap-2">
+                  <Campo label="Presentación">
+                    {(id) => (
+                      <input id={id} value={p.presentacion} onChange={(e) => cambiarProducto(p.id, { presentacion: e.target.value })} maxLength={40} placeholder="250 g" className={INPUT} />
+                    )}
+                  </Campo>
+                  <div />
+                </div>
+                <Campo label="Descripción" ayuda="Lo que trae o cómo es. Sale en la web debajo del nombre.">
+                  {(id) => (
+                    <textarea id={id} value={p.descripcion} onChange={(e) => cambiarProducto(p.id, { descripcion: e.target.value })} maxLength={300} rows={2} className={cn(INPUT, 'h-auto py-2')} />
+                  )}
+                </Campo>
                 <div className="grid grid-cols-2 gap-2">
                   <Campo label="Precio" ayuda={precio && precio > 0 ? fmtPesos(precio) : 'Sin precio, en la web sale agotado'}>
                     {(id) => (
@@ -303,12 +502,21 @@ function Formulario({ datos, onGuardado }: { datos: RespuestaConfigStaff; onGuar
                   activo={p.disponible}
                   onChange={(v) => cambiarProducto(p.id, { disponible: v })}
                   label={p.disponible ? 'Hay stock' : 'Sin stock'}
-                  descripcion='Apagalo cuando se termine. La web muestra el café sin precio y sin dejar comprar, con el aviso "Agotado en esta sucursal".'
+                  descripcion="Apagalo cuando se termine: en la web sale como agotado."
                 />
+                {!p.con_opciones && (
+                  <Interruptor
+                    activo={p.activo}
+                    onChange={(v) => cambiarProducto(p.id, { activo: v })}
+                    label={p.activo ? 'Se muestra en la web' : 'Oculto en la web'}
+                    descripcion="Ocultalo si ya no lo vendés (las ventas viejas lo siguen mostrando)."
+                  />
+                )}
               </div>
             )
           })}
         </div>
+        <NuevoProducto onCreado={(nuevo) => setProductos((ps) => [...ps, aForm(nuevo)])} />
       </section>
 
       <section aria-labelledby="ajustes-pago" className="rounded-2xl bg-white p-4 ring-1 ring-[#ebe6df]">

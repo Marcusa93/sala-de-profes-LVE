@@ -171,6 +171,7 @@ export function aVentaPublica({ venta, items }: VentaConItems, config: TiendaCon
       seguimiento_url: venta.seguimiento_url ?? null,
       enviado_at: venta.enviado_at ?? null,
     },
+    descuento: numero(venta.descuento) > 0 ? { monto: numero(venta.descuento), promo: venta.promo_nombre ?? null } : null,
   }
 }
 
@@ -219,6 +220,9 @@ export function aVentaStaff(
     seguimiento_url: venta.seguimiento_url ?? null,
     enviado_at: venta.enviado_at ?? null,
     enviado_por_nombre: quien(venta.enviado_por ?? null),
+    descuento: numero(venta.descuento),
+    promo_nombre: venta.promo_nombre ?? null,
+    codigo_promo: venta.codigo_promo ?? null,
   }
 }
 

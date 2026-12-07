@@ -1,7 +1,7 @@
 'use client'
 
 // ---------------------------------------------------------------------------
-// /tienda — Ventas de la tienda web (café 1/4 kg desde la landing)
+// /tienda — Ventas de la tienda web (café, Box y lo que se cargue, desde la landing)
 // ---------------------------------------------------------------------------
 // El cliente compra en la web → la venta llega acá "Por cobrar" → cuando llega
 // el comprobante por WhatsApp un encargado/socio la marca pagada → cuando el
@@ -13,7 +13,7 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
-import { Lock, Settings2, ShoppingBag, X, AlertTriangle, RefreshCw } from 'lucide-react'
+import { Lock, Settings2, ShoppingBag, Tag, X, AlertTriangle, RefreshCw } from 'lucide-react'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { isManagerOrAbove } from '@/lib/roles'
 import { apiFetcher } from '@/lib/swr/fetchers'
@@ -24,6 +24,7 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import type { EstadoVenta, RespuestaVentasStaff, VentaStaff } from '@/lib/tienda/tipos'
 import { VentaCard, type AccionVenta } from './_components/VentaCard'
 import { AjustesTienda } from './_components/AjustesTienda'
+import { PromosTienda } from './_components/PromosTienda'
 import { fmtPesos } from './_components/formato'
 import { useAhora } from './_components/use-ahora'
 
@@ -72,7 +73,7 @@ const MENSAJE_OK: Record<AccionVenta, string> = {
 export default function TiendaPage() {
   const { profile, loading: cargandoPerfil } = useProfileContext()
   const [tab, setTab] = useState<EstadoVenta>('pendiente_pago')
-  const [verAjustes, setVerAjustes] = useState(false)
+  const [panel, setPanel] = useState<'ajustes' | 'promos' | null>(null)
   const ahora = useAhora()
 
   const puedeVer = ROLES_TIENDA.has(profile?.role ?? '')
@@ -138,27 +139,39 @@ export default function TiendaPage() {
             <p className="section-label mt-0.5">Café de la casa vendido desde la web</p>
           </div>
           {esManager && (
-            <button
-              type="button"
-              onClick={() => setVerAjustes((v) => !v)}
-              aria-expanded={verAjustes}
-              aria-controls="tienda-ajustes"
-              className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-[#3d2c24] ring-1 ring-[#ebe6df] active:scale-95"
-            >
-              {verAjustes ? <X className="size-4" aria-hidden /> : <Settings2 className="size-4" aria-hidden />}
-              {verAjustes ? 'Cerrar' : 'Ajustes'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setPanel((v) => (v === 'promos' ? null : 'promos'))}
+                aria-expanded={panel === 'promos'}
+                aria-controls="tienda-panel"
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-[#3d2c24] ring-1 ring-[#ebe6df] active:scale-95"
+              >
+                {panel === 'promos' ? <X className="size-4" aria-hidden /> : <Tag className="size-4" aria-hidden />}
+                {panel === 'promos' ? 'Cerrar' : 'Promos'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel((v) => (v === 'ajustes' ? null : 'ajustes'))}
+                aria-expanded={panel === 'ajustes'}
+                aria-controls="tienda-panel"
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-[#3d2c24] ring-1 ring-[#ebe6df] active:scale-95"
+              >
+                {panel === 'ajustes' ? <X className="size-4" aria-hidden /> : <Settings2 className="size-4" aria-hidden />}
+                {panel === 'ajustes' ? 'Cerrar' : 'Ajustes'}
+              </button>
+            </>
           )}
         </div>
       </FadeIn>
 
-      {esManager && verAjustes && (
+      {esManager && panel && (
         <FadeIn>
-          <section id="tienda-ajustes" aria-labelledby="tienda-ajustes-titulo" className="rounded-2xl bg-[#f3efe9] p-3">
-            <h2 id="tienda-ajustes-titulo" className="mb-3 px-1 text-sm font-bold text-[#3d2c24]">
-              Ajustes de la tienda
+          <section id="tienda-panel" aria-labelledby="tienda-panel-titulo" className="rounded-2xl bg-[#f3efe9] p-3">
+            <h2 id="tienda-panel-titulo" className="mb-3 px-1 text-sm font-bold text-[#3d2c24]">
+              {panel === 'ajustes' ? 'Ajustes de la tienda' : 'Promos de la tienda web'}
             </h2>
-            <AjustesTienda />
+            {panel === 'ajustes' ? <AjustesTienda /> : <PromosTienda />}
           </section>
         </FadeIn>
       )}
