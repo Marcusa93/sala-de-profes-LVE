@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { ActivarAvisos } from '@/components/push/ActivarAvisos'
 import { ProtocolosHoy } from '@/components/protocolos/ProtocolosHoy'
+import { AgendaHoy } from '@/components/hoy/AgendaHoy'
 import Link from 'next/link'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale/es'
@@ -605,6 +606,8 @@ export default function HoyPage() {
 
       <ActivarAvisos />
       <ProtocolosHoy />
+      {/* Agenda: control de stock y aceite de la freidora (quién y cuándo) */}
+      <AgendaHoy />
 
       {/* AskBar con ejemplos según rol */}
       <FadeIn delay={0.03}>

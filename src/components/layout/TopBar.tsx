@@ -52,6 +52,7 @@ export function TopBar() {
     '/admin/recetas/pending': 'Recetas Pendientes',
     '/admin/fudo': 'Fudo',
     '/tienda': 'Tienda web',
+    '/agenda': 'Agenda',
   }
   const pageTitle = PAGE_TITLES[pathname] ?? ''
 

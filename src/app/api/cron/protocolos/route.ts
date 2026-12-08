@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { procesarAvisos } from '@/lib/protocolos/protocolos'
 import { borrarFotosViejas } from '@/lib/protocolos/fotos'
+import { procesarAvisosAgenda } from '@/lib/agenda/servidor'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/protocolos — cada 5 minutos (lo dispara pg_cron desde Supabase,
@@ -22,7 +23,13 @@ export async function GET(request: NextRequest) {
     const admin = createAdminClient()
     const enviados = await procesarAvisos(admin)
     const fotosBorradas = await borrarFotosViejas(admin).catch(() => 0)
-    return NextResponse.json({ ok: true, enviados, fotosBorradas })
+    // Agenda (control de stock y aceite): «hoy te toca» y «no se marcó».
+    // Aparte: si falla, los avisos de protocolos ya salieron igual.
+    const agenda = await procesarAvisosAgenda(admin).catch((err) => {
+      console.error('[cron/protocolos] agenda', err)
+      return null
+    })
+    return NextResponse.json({ ok: true, enviados, fotosBorradas, agenda })
   } catch (err) {
     console.error('[cron/protocolos]', err)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

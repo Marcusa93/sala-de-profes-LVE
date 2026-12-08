@@ -27,6 +27,7 @@ import {
   Wifi,
   Croissant,
   ShoppingBag,
+  CalendarCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { AppRole } from '@/types/database'
@@ -122,6 +123,7 @@ const SOCIO_MORE: ExpandableNavItem = {
       label: 'Equipo',
       items: [
         { label: 'Equipo y turnos', href: '/equipo', icon: Users, description: 'Presentes, roles y planificación semanal' },
+        { label: 'Agenda', href: '/agenda', icon: CalendarCheck, description: 'Quién hace el control de stock y el aceite cada día' },
         { label: 'Asistencia', href: '/equipo/asistencia', icon: ScanFace, description: 'Fichajes y correcciones de hoy' },
         { label: 'Centro de control', href: '/control', icon: ShieldAlert, description: 'Stock crítico, anomalías y fichajes en un solo lugar' },
       ],
@@ -175,6 +177,7 @@ const ENCARGADO_MORE: ExpandableNavItem = {
       label: 'Equipo',
       items: [
         { label: 'Equipo y turnos', href: '/equipo', icon: Users, description: 'Presentes, roles y planificación semanal' },
+        { label: 'Agenda', href: '/agenda', icon: CalendarCheck, description: 'Quién hace el control de stock y el aceite cada día' },
         { label: 'Asistencia', href: '/equipo/asistencia', icon: ScanFace, description: 'Fichajes y correcciones de hoy' },
         { label: 'Centro de control', href: '/control', icon: ShieldAlert, description: 'Stock crítico, anomalías y fichajes en un solo lugar' },
       ],
@@ -216,6 +219,7 @@ const CHEF_MORE: ExpandableNavItem = {
     {
       label: 'Cocina',
       items: [
+        { label: 'Agenda', href: '/agenda', icon: CalendarCheck, description: 'Quién hace el control de stock y el aceite: lo tuyo y lo de todos' },
         { label: 'Sugerir compra', href: '/sugerir-compra', icon: ShoppingCart, description: '¿Se acaba algo? Avisale al encargado para que lo pida' },
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Tareas con horario: asignadas a vos, pasos y foto' },
         { label: 'Qué producir', href: '/cocina/a-producir', icon: Hammer, description: 'Lo que falta para el mínimo en Santa Fe y en la 24' },
@@ -248,6 +252,7 @@ const COCINA_MORE: ExpandableNavItem = {
     {
       label: 'Cocina',
       items: [
+        { label: 'Agenda', href: '/agenda', icon: CalendarCheck, description: 'Quién hace el control de stock y el aceite: lo tuyo y lo de todos' },
         { label: 'Sugerir compra', href: '/sugerir-compra', icon: ShoppingCart, description: '¿Se acaba algo? Avisale al encargado para que lo pida' },
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Tareas con horario: asignadas a vos, pasos y foto' },
         { label: 'Qué producir', href: '/cocina/a-producir', icon: Hammer, description: 'Lo que falta para el mínimo en Santa Fe y en la 24' },

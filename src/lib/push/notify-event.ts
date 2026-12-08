@@ -141,6 +141,14 @@ export const DEFAULT_NOTIFICATION_EVENTS: Record<string, NotificationEventConfig
     target_roles: [],
     target_user_ids: [],
   },
+  agenda_no_hecha: {
+    label: 'No se marcó una tarea de la Agenda',
+    description: 'A las 22:30, si el control de stock o el cambio/filtrado de aceite del día no se marcó como hecho. A la persona anotada le llega aparte.',
+    enabled: true,
+    target_roles: ['encargado'],
+    // Pedido de Joaquín (01/12): la planificación del mes es suya
+    target_user_ids: ['66c1aab8-5f89-434e-8a38-0e8abdbd4848'],
+  },
   tienda_venta_nueva: {
     label: 'Nueva venta web',
     description: 'Un cliente compró desde la web (pendiente de transferencia).',
