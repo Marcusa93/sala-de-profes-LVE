@@ -53,6 +53,7 @@ export function TopBar() {
     '/admin/fudo': 'Fudo',
     '/tienda': 'Tienda web',
     '/agenda': 'Agenda',
+    '/iva': 'IVA',
   }
   const pageTitle = PAGE_TITLES[pathname] ?? ''
 

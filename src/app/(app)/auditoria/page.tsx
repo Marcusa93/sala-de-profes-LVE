@@ -9,7 +9,7 @@ import {
   Bell, FileText, ChevronDown, Loader2, Search,
   LogIn, LogOut, Pencil, Plus, ArrowRightLeft, ArrowLeft,
   Wine, ChefHat, Check, ClipboardCheck, Truck,
-  TrendingUp, TrendingDown, ShoppingBag,
+  TrendingUp, TrendingDown, ShoppingBag, Landmark,
 } from 'lucide-react'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { createClient } from '@/lib/supabase/client'
@@ -46,6 +46,7 @@ const MODULE_CONFIG: Record<string, { label: string; icon: typeof Shield; color:
   produccion: { label: 'Producción', icon: ChefHat, color: '#006d5a', bg: '#e8f5f1' },
   proveedores: { label: 'Proveedores', icon: Truck, color: '#d4943a', bg: '#fdf6ec' },
   tienda: { label: 'Tienda web', icon: ShoppingBag, color: '#006d5a', bg: '#e8f5f1' },
+  contable: { label: 'IVA', icon: Landmark, color: '#3d2c24', bg: '#f3efe9' },
 }
 
 const ACTION_ICONS: Record<string, typeof Shield> = {

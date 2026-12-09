@@ -28,6 +28,7 @@ import {
   Croissant,
   ShoppingBag,
   CalendarCheck,
+  Landmark,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { AppRole } from '@/types/database'
@@ -120,6 +121,12 @@ const SOCIO_MORE: ExpandableNavItem = {
       ],
     },
     {
+      label: 'Contable',
+      items: [
+        { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
+      ],
+    },
+    {
       label: 'Equipo',
       items: [
         { label: 'Equipo y turnos', href: '/equipo', icon: Users, description: 'Presentes, roles y planificación semanal' },
@@ -171,6 +178,12 @@ const ENCARGADO_MORE: ExpandableNavItem = {
       label: 'Jefe de Operaciones',
       items: [
         { label: 'Control interno', href: '/operaciones', icon: ClipboardCheck, description: 'Tareas, caja, pedidos de socios y desempeño de Santa Fe', requiere: 'operaciones' },
+      ],
+    },
+    {
+      label: 'Contable',
+      items: [
+        { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
       ],
     },
     {

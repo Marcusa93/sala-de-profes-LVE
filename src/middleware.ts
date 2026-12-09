@@ -18,6 +18,8 @@ const MANAGER_ROUTES = [
   '/proveedores',
   '/admin',
   '/auditoria',
+  // IVA: además la API deja entrar solo a las personas de operaciones_acceso
+  '/iva',
 ]
 
 const MANAGER_ROLES = new Set(['socio', 'encargado'])
