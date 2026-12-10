@@ -1,0 +1,301 @@
+import { infoTipo, r2 } from '@/lib/iva/reglas'
+import { NOMBRE_LOCAL, nombreParecido, type CompraArca, type LocalFudo } from './cruce'
+
+// ---------------------------------------------------------------------------
+// Cuentas corrientes de proveedores (Joaquín, 10/12)
+// ---------------------------------------------------------------------------
+// Arrancan el 1/12/2026 con el saldo al 30/11 que concilia Joaquín con cada
+// proveedor. De ahí en adelante, por CUIT:
+//   + facturas y notas de débito de ARCA (Mis Comprobantes Recibidos)
+//   − notas de crédito de ARCA
+//   − pagos de Fudo (los dos locales). En Fudo, un gasto «a cuenta corriente»
+//     tiene un pago con el medio «Cta. Cte.»: eso es deuda, no plata que salió.
+//     Cuando se paga (orden de pago), Fudo lo cambia por el pago real.
+//   − pagos cargados en la app (cheques de ICBC, transferencias directas)
+//   ± ajustes
+// Fudo no tiene el CUIT de los proveedores: cada proveedor de Fudo se une a un
+// CUIT por lo que aprendió el cruce de compras (lib/contable/cruce) o a mano.
+// Sin base de datos: recibe todo y devuelve las cuentas.
+// ---------------------------------------------------------------------------
+
+/** Día del saldo inicial si no se cargó otro (las cuentas arrancan el 1/12/2026) */
+export const SALDO_AL_INICIAL = '2026-11-30'
+
+export const MEDIOS = { transferencia: 'Transferencia', cheque: 'Cheque', echeq: 'E-cheq', efectivo: 'Efectivo', otro: 'Otro' } as const
+export type MedioPago = keyof typeof MEDIOS
+
+/** contable_proveedores */
+export type ProveedorGuardado = {
+  cuit: string
+  nombre: string
+  en_cuenta_corriente: boolean
+  saldo_inicial: number | null
+  saldo_al: string
+  fudo_vinculados: string[]
+  fudo_excluidos: string[]
+  nota: string | null
+}
+
+/** contable_movimientos: lo que no pasa por Fudo */
+export type MovimientoManual = {
+  id: string
+  cuit: string
+  tipo: 'pago' | 'ajuste'
+  fecha: string
+  importe: number
+  medio: MedioPago | null
+  cuenta: string | null
+  numero: string | null
+  fecha_cobro: string | null
+  nota: string | null
+}
+
+/** Un gasto de Fudo con sus pagos reales (sin la «Cta. Cte.») */
+export type GastoConPagos = {
+  local: LocalFudo
+  id: string
+  proveedorId: string | null
+  proveedor: string | null
+  /** Día de la compra */
+  fecha: string
+  numero: string | null
+  total: number
+  pagos: { fecha: string; importe: number; medio: string }[]
+  /** Fudo lo tiene en cuenta corriente, sin pagar */
+  sinPagar: boolean
+}
+
+export type Movimiento = {
+  clave: string
+  fecha: string
+  tipo: 'factura' | 'nota_debito' | 'nota_credito' | 'pago_fudo' | 'pago' | 'ajuste'
+  detalle: string
+  /** Sube lo que se le debe */
+  debe: number
+  /** Baja lo que se le debe */
+  haber: number
+  /** Saldo después de este movimiento */
+  saldo: number
+  origen: 'arca' | 'fudo' | 'app'
+  /** Cargado en la app: se puede borrar */
+  movimientoId?: string
+}
+
+export type VinculoFudo = { clave: string; local: LocalFudo; nombre: string | null; origen: 'aprendido' | 'manual' }
+
+export type CuentaProveedor = {
+  cuit: string
+  nombre: string
+  /** Tiene fila en contable_proveedores */
+  guardado: boolean
+  enCuentaCorriente: boolean
+  saldoInicial: number | null
+  saldoAl: string
+  nota: string | null
+  debe: number
+  haber: number
+  /** Lo que se le debe hoy (negativo: pagado de más / a favor) */
+  saldo: number
+  ultimoMovimiento: string | null
+  fudo: VinculoFudo[]
+  /** Gastos que Fudo tiene en cuenta corriente sin pagar (cualquier fecha) */
+  sinPagarFudo: { cantidad: number; total: number }
+}
+
+export type GastoSinPagar = { local: LocalFudo; id: string; fecha: string; numero: string | null; total: number }
+
+export type DetalleCuenta = CuentaProveedor & {
+  movimientos: Movimiento[]
+  gastosSinPagar: GastoSinPagar[]
+  /** Proveedores de Fudo que se pueden unir a este CUIT (los parecidos primero) */
+  fudoParaVincular: { clave: string; local: LocalFudo; nombre: string; parecido: boolean }[]
+}
+
+const claveProveedor = (g: Pick<GastoConPagos, 'local' | 'proveedorId'>) => (g.proveedorId ? `${g.local}:${g.proveedorId}` : null)
+const claveGasto = (g: Pick<GastoConPagos, 'local' | 'id'>) => `${g.local}:${g.id}`
+
+export function armarCuentas(p: {
+  guardados: ProveedorGuardado[]
+  manuales: MovimientoManual[]
+  /** Compras de ARCA (y las cargadas a mano en IVA) desde el día del saldo inicial más viejo */
+  compras: CompraArca[]
+  gastos: GastoConPagos[]
+  /** Proveedor de Fudo (local:id) → CUIT, aprendido del cruce de compras */
+  aprendidos: Record<string, string>
+  /** Gasto de Fudo (local:id) → CUIT de la compra de ARCA con la que cruzó */
+  cuitPorGasto: Record<string, string>
+}): { cuentas: CuentaProveedor[]; detalle: (cuit: string) => DetalleCuenta | null } {
+  const guardado = new Map(p.guardados.map((g) => [g.cuit, g]))
+
+  // 1. Qué proveedor de Fudo es qué CUIT: lo aprendido, menos lo que una
+  //    persona sacó, más lo que unió a mano (a mano gana)
+  const cuitDe = new Map<string, { cuit: string; origen: VinculoFudo['origen'] }>()
+  for (const [clave, cuit] of Object.entries(p.aprendidos)) cuitDe.set(clave, { cuit, origen: 'aprendido' })
+  for (const g of p.guardados) {
+    for (const clave of g.fudo_excluidos) if (cuitDe.get(clave)?.cuit === g.cuit) cuitDe.delete(clave)
+  }
+  for (const g of p.guardados) for (const clave of g.fudo_vinculados) cuitDe.set(clave, { cuit: g.cuit, origen: 'manual' })
+
+  const nombreFudo = new Map<string, string>()
+  for (const g of p.gastos) {
+    const k = claveProveedor(g)
+    if (k && g.proveedor && !nombreFudo.has(k)) nombreFudo.set(k, g.proveedor)
+  }
+  const nombreArca = new Map<string, string>()
+  for (const c of p.compras) if (c.denominacion && !nombreArca.has(c.doc_nro)) nombreArca.set(c.doc_nro, c.denominacion)
+
+  /** CUIT de un gasto: por su proveedor de Fudo o, si no, por la compra con la que cruzó */
+  const cuitDeGasto = (g: GastoConPagos) => {
+    const k = claveProveedor(g)
+    return (k ? cuitDe.get(k)?.cuit : undefined) ?? p.cuitPorGasto[claveGasto(g)] ?? null
+  }
+
+  const saldoAl = (cuit: string) => guardado.get(cuit)?.saldo_al ?? SALDO_AL_INICIAL
+
+  // 2. Los movimientos de cada CUIT, después del día de su saldo inicial
+  const movs = new Map<string, Omit<Movimiento, 'saldo'>[]>()
+  const agregar = (cuit: string, m: Omit<Movimiento, 'saldo'>) => {
+    const lista = movs.get(cuit) ?? []
+    lista.push(m)
+    movs.set(cuit, lista)
+  }
+
+  for (const c of p.compras) {
+    if (c.excluido === 'par' || c.excluido === 'cero' || c.fecha <= saldoAl(c.doc_nro)) continue
+    const clase = infoTipo(c.tipo, c.tipo_desc).clase
+    const nro = `${String(c.punto_venta).padStart(4, '0')}-${String(c.numero).padStart(8, '0')}`
+    agregar(c.doc_nro, {
+      clave: `arca:${c.id}`,
+      fecha: c.fecha,
+      tipo: clase === 'nc' ? 'nota_credito' : clase === 'nd' ? 'nota_debito' : 'factura',
+      detalle: `${c.tipo_desc} ${nro}${c.origen === 'manual' ? ' (cargada a mano en IVA)' : ''}`,
+      debe: clase === 'nc' ? 0 : c.total,
+      haber: clase === 'nc' ? c.total : 0,
+      origen: 'arca',
+    })
+  }
+
+  const sinPagar = new Map<string, GastoSinPagar[]>()
+  for (const g of p.gastos) {
+    const cuit = cuitDeGasto(g)
+    if (!cuit) continue
+    if (g.sinPagar) sinPagar.set(cuit, [...(sinPagar.get(cuit) ?? []), { local: g.local, id: g.id, fecha: g.fecha, numero: g.numero, total: g.total }])
+    g.pagos.forEach((pago, i) => {
+      if (pago.fecha <= saldoAl(cuit)) return
+      agregar(cuit, {
+        clave: `fudo:${claveGasto(g)}:${i}`,
+        fecha: pago.fecha,
+        tipo: 'pago_fudo',
+        detalle: `Pago en Fudo ${NOMBRE_LOCAL[g.local]} · ${pago.medio} · gasto #${g.id}${g.numero ? ` (${g.numero})` : ''}`,
+        debe: 0,
+        haber: pago.importe,
+        origen: 'fudo',
+      })
+    })
+  }
+
+  for (const m of p.manuales) {
+    if (m.fecha <= saldoAl(m.cuit)) continue
+    const partes = [m.medio ? MEDIOS[m.medio] : null, m.cuenta, m.numero ? `N° ${m.numero}` : null, m.fecha_cobro ? `cobro ${m.fecha_cobro.slice(8, 10)}/${m.fecha_cobro.slice(5, 7)}` : null, m.nota].filter(Boolean)
+    agregar(m.cuit, {
+      clave: `app:${m.id}`,
+      fecha: m.fecha,
+      tipo: m.tipo,
+      detalle: `${m.tipo === 'pago' ? 'Pago' : 'Ajuste'}${partes.length ? ` · ${partes.join(' · ')}` : ''}`,
+      debe: m.tipo === 'ajuste' && m.importe > 0 ? m.importe : 0,
+      haber: m.tipo === 'pago' ? m.importe : m.importe < 0 ? -m.importe : 0,
+      origen: 'app',
+      movimientoId: m.id,
+    })
+  }
+
+  // 3. Las cuentas: los guardados y todo CUIT con algún movimiento
+  const vinculos = new Map<string, VinculoFudo[]>()
+  for (const [clave, v] of cuitDe) {
+    const local = clave.split(':')[0] as LocalFudo
+    vinculos.set(v.cuit, [...(vinculos.get(v.cuit) ?? []), { clave, local, nombre: nombreFudo.get(clave) ?? null, origen: v.origen }])
+  }
+
+  const orden: Record<Movimiento['tipo'], number> = { factura: 0, nota_debito: 0, ajuste: 1, nota_credito: 2, pago_fudo: 3, pago: 3 }
+  const armar = (cuit: string): { cuenta: CuentaProveedor; movimientos: Movimiento[] } => {
+    const g = guardado.get(cuit)
+    const inicial = g?.saldo_inicial ?? null
+    let saldo = inicial ?? 0
+    const movimientos = (movs.get(cuit) ?? [])
+      .sort((a, b) => a.fecha.localeCompare(b.fecha) || orden[a.tipo] - orden[b.tipo])
+      .map((m) => {
+        saldo = r2(saldo + m.debe - m.haber)
+        return { ...m, saldo }
+      })
+    const sp = sinPagar.get(cuit) ?? []
+    return {
+      cuenta: {
+        cuit,
+        nombre: g?.nombre ?? nombreArca.get(cuit) ?? vinculos.get(cuit)?.[0]?.nombre ?? cuit,
+        guardado: !!g,
+        enCuentaCorriente: g?.en_cuenta_corriente ?? false,
+        saldoInicial: inicial,
+        saldoAl: saldoAl(cuit),
+        nota: g?.nota ?? null,
+        debe: r2(movimientos.reduce((s, m) => s + m.debe, 0)),
+        haber: r2(movimientos.reduce((s, m) => s + m.haber, 0)),
+        saldo: r2(saldo),
+        ultimoMovimiento: movimientos.at(-1)?.fecha ?? null,
+        fudo: vinculos.get(cuit) ?? [],
+        sinPagarFudo: { cantidad: sp.length, total: r2(sp.reduce((s, x) => s + x.total, 0)) },
+      },
+      movimientos,
+    }
+  }
+
+  const cuits = new Set<string>([...guardado.keys(), ...movs.keys()])
+  const cuentas = [...cuits].map((c) => armar(c).cuenta)
+
+  const detalle = (cuit: string): DetalleCuenta | null => {
+    if (!/^\d{11}$/.test(cuit)) return null
+    const { cuenta, movimientos } = armar(cuit)
+    if (!cuenta.guardado && !movimientos.length && !cuenta.fudo.length) {
+      // Un CUIT de ARCA sin movimientos desde el inicio: igual se puede abrir para cargar el saldo
+      if (!nombreArca.has(cuit)) return null
+    }
+    const unidos = new Set(cuitDe.keys())
+    const fudoParaVincular = [...nombreFudo]
+      .filter(([clave]) => !unidos.has(clave))
+      .map(([clave, nombre]) => ({ clave, local: clave.split(':')[0] as LocalFudo, nombre, parecido: nombreParecido(nombre, cuenta.nombre) }))
+      .sort((a, b) => Number(b.parecido) - Number(a.parecido) || a.nombre.localeCompare(b.nombre, 'es'))
+    return {
+      ...cuenta,
+      movimientos,
+      gastosSinPagar: (sinPagar.get(cuit) ?? []).sort((a, b) => a.fecha.localeCompare(b.fecha)),
+      fudoParaVincular,
+    }
+  }
+
+  return { cuentas, detalle }
+}
+
+/** GET /api/contable/cuentas */
+export type CuentasRespuesta = {
+  disponible: true
+  /** Los que se llevan en cuenta corriente */
+  cuentas: CuentaProveedor[]
+  /** El resto de los proveedores con movimientos desde el inicio (para agregar) */
+  otros: CuentaProveedor[]
+  /** Todos los proveedores de ARCA de los últimos meses, para buscar y agregar */
+  conocidos: { cuit: string; nombre: string }[]
+  /** Última fecha de las facturas de ARCA cargadas (en IVA) */
+  arcaHasta: string | null
+  locales: LocalFudo[]
+  fudoError: string | null
+  sinTabla: boolean
+}
+
+/** GET /api/contable/cuentas/[cuit] */
+export type DetalleRespuesta = {
+  disponible: true
+  cuenta: DetalleCuenta
+  arcaHasta: string | null
+  locales: LocalFudo[]
+  fudoError: string | null
+  sinTabla: boolean
+}

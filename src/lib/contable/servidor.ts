@@ -5,6 +5,7 @@ import { diaDeCompra, fetchFudoExpenseCategories, fetchFudoExpensesConMeta } fro
 import { faltaTablaIva, fechaPeriodo } from '@/lib/iva/servidor'
 import { periodoAnterior, periodoSiguiente } from '@/lib/iva/reglas'
 import { MOTIVO_ES_DE_LA_24, NOMBRE_LOCAL, cruzarCompras, type CompraArca, type CruceMes, type Decision, type GastoFudo, type LocalFudo } from './cruce'
+import type { GastoConPagos } from './cuentas'
 
 // ---------------------------------------------------------------------------
 // Cruce de compras ARCA ↔ Fudo — lado servidor
@@ -37,16 +38,42 @@ async function tiposComprobanteFudo(local: LocalFudo, cuenta: CuentaFudo | null)
   }
 }
 
-/** Gastos de un Fudo (cuenta null = Santa Fe) con la fecha de compra entre desde y hasta */
-async function gastosDe(local: LocalFudo, cuenta: CuentaFudo | null, desde: string, hasta: string): Promise<GastoFudo[]> {
-  const [{ expenses }, tipos, categorias] = await Promise.all([
+// Medios de pago de cada Fudo: nombre y cuáles son «Cta. Cte.» (deuda, no pago)
+const mediosCache = new Map<LocalFudo, { at: number; nombre: Map<string, string>; ctaCte: Set<string> }>()
+async function mediosFudo(local: LocalFudo, cuenta: CuentaFudo | null) {
+  const guardado = mediosCache.get(local)
+  if (guardado && Date.now() - guardado.at < 6 * 3600_000) return guardado
+  type Medios = { data?: { id: string; attributes?: { name?: unknown; kind?: unknown } }[] }
+  const url = '/payment-methods?page[size]=100&fields[paymentMethod]=name,kind'
+  const r = cuenta ? await cuenta.fetch<Medios>(url) : await fudoFetch<Medios>(url)
+  const nombre = new Map<string, string>()
+  const ctaCte = new Set<string>()
+  for (const m of r.data ?? []) {
+    nombre.set(m.id, String(m.attributes?.name ?? m.id))
+    if (m.attributes?.kind === 'HOUSE-ACCOUNT') ctaCte.add(m.id)
+  }
+  const x = { at: Date.now(), nombre, ctaCte }
+  mediosCache.set(local, x)
+  return x
+}
+
+/** Un gasto de Fudo para el cruce y para las cuentas corrientes */
+export type GastoLeido = { gasto: GastoFudo; conPagos: GastoConPagos }
+export type FudoLeido = { local: LocalFudo; gastos: GastoLeido[]; error: string | null }
+
+const diaAR = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+
+/** Gastos de un Fudo (cuenta null = Santa Fe) cargados desde ese día */
+async function gastosDe(local: LocalFudo, cuenta: CuentaFudo | null, desde: string): Promise<GastoLeido[]> {
+  const [{ expenses }, tipos, categorias, medios] = await Promise.all([
     fetchFudoExpensesConMeta(sumarDias(desde, -1), cuenta ? { cuenta } : {}),
     tiposComprobanteFudo(local, cuenta),
     fetchFudoExpenseCategories(cuenta ?? undefined).catch(() => []),
+    mediosFudo(local, cuenta).catch(() => null),
   ])
   const nombreCategoria = new Map(categorias.map((c) => [c.id, c.name]))
-  return expenses
-    .map((e): GastoFudo => ({
+  return expenses.map((e): GastoLeido => {
+    const gasto: GastoFudo = {
       local,
       id: e.id,
       proveedorId: e.providerId,
@@ -57,9 +84,46 @@ async function gastosDe(local: LocalFudo, cuenta: CuentaFudo | null, desde: stri
       total: e.montoGasto,
       categoria: e.categoriaId ? nombreCategoria.get(e.categoriaId) ?? null : null,
       descripcion: e.descripcion,
-    }))
-    .filter((g) => g.fecha >= desde && g.fecha <= hasta)
+    }
+    // Sin la lista de medios no se puede separar la «Cta. Cte.»: los pagos no se usan
+    const ctaCte = (id: string | null) => !medios || (id != null && medios.ctaCte.has(id))
+    return {
+      gasto,
+      conPagos: {
+        local,
+        id: e.id,
+        proveedorId: e.providerId,
+        proveedor: e.provider,
+        fecha: gasto.fecha,
+        numero: e.numero,
+        total: e.montoGasto,
+        pagos: e.pagos
+          .filter((x) => !ctaCte(x.paymentMethodId) && x.createdAt)
+          .map((x) => ({ fecha: diaAR(x.createdAt), importe: x.amount, medio: (x.paymentMethodId && medios?.nombre.get(x.paymentMethodId)) || 'Pago' })),
+        sinPagar: !!medios && e.status !== 'PAID' && e.pagos.some((x) => ctaCte(x.paymentMethodId)),
+      },
+    }
+  })
 }
+
+/**
+ * Los gastos de cada Fudo: Santa Fe siempre y La 24 si sus credenciales están
+ * en el servidor. Un Fudo que no responde vuelve con su error y sin gastos.
+ */
+export async function leerFudo(desde: string): Promise<FudoLeido[]> {
+  const cuentas: { local: LocalFudo; cuenta: CuentaFudo | null }[] = [{ local: 'santa_fe', cuenta: null }]
+  if (fudoLa24.configurada()) cuentas.push({ local: 'la_24', cuenta: fudoLa24 })
+  const leidos = await Promise.all(cuentas.map(({ local, cuenta }) =>
+    gastosDe(local, cuenta, desde).then(
+      (gastos): FudoLeido => ({ local, gastos, error: null }),
+      (err: unknown): FudoLeido => ({ local, gastos: [], error: err instanceof Error ? err.message : 'No se pudo leer Fudo' }),
+    ),
+  ))
+  for (const x of leidos) if (x.error) console.error(`[contable] Fudo de ${NOMBRE_LOCAL[x.local]}:`, x.error)
+  return leidos
+}
+
+export const erroresFudo = (leidos: FudoLeido[]) => leidos.filter((x) => x.error).map((x) => `${NOMBRE_LOCAL[x.local]}: ${x.error}`).join(' · ') || null
 
 /** Lo que decidió una persona. Sin la tabla (falta la migración), nada. */
 export async function leerDecisiones(admin: SupabaseClient): Promise<{ decisiones: Decision[]; sinTabla: boolean }> {
@@ -80,15 +144,15 @@ export async function leerDecisiones(admin: SupabaseClient): Promise<{ decisione
   return { decisiones, sinTabla: false }
 }
 
-/** Compras de ARCA (y las cargadas a mano) de esos meses */
-async function leerCompras(admin: SupabaseClient, periodos: string[]): Promise<(CompraArca & { periodo: string })[]> {
+/** Compras de ARCA (y las cargadas a mano en IVA) de esos meses, o con fecha desde ese día */
+export async function leerCompras(admin: SupabaseClient, filtro: { periodos: string[] } | { desdeFecha: string }): Promise<(CompraArca & { periodo: string })[]> {
   const filas: (CompraArca & { periodo: string })[] = []
   for (let desde = 0; ; desde += 1000) {
-    const { data, error } = await admin
+    const consulta = admin
       .from('iva_comprobantes')
       .select('id, periodo, origen, fecha, tipo, tipo_desc, punto_venta, numero, doc_nro, denominacion, total, iva, excluido')
       .eq('libro', 'compras')
-      .in('periodo', periodos.map(fechaPeriodo))
+    const { data, error } = await ('periodos' in filtro ? consulta.in('periodo', filtro.periodos.map(fechaPeriodo)) : consulta.gte('fecha', filtro.desdeFecha))
       .order('fecha')
       .order('id')
       .range(desde, desde + 999)
@@ -125,25 +189,14 @@ export async function armarCruce(admin: SupabaseClient, periodo: string): Promis
   const desde = sumarDias(`${periodos[0]}-01`, -15)
   const hasta = sumarDias(ultimoDia(periodos[2]), 15)
 
-  // Santa Fe siempre; La 24 si sus credenciales están en el servidor
-  const cuentas: { local: LocalFudo; cuenta: CuentaFudo | null }[] = [{ local: 'santa_fe', cuenta: null }]
-  if (fudoLa24.configurada()) cuentas.push({ local: 'la_24', cuenta: fudoLa24 })
-  const leer = ({ local, cuenta }: (typeof cuentas)[number]) =>
-    gastosDe(local, cuenta, desde, hasta).then(
-      (gastos) => ({ local, gastos, error: null as string | null }),
-      (err: unknown) => ({ local, gastos: [] as GastoFudo[], error: err instanceof Error ? err.message : 'No se pudo leer Fudo' }),
-    )
-
-  const [compras, { decisiones, sinTabla }, ...leidos] = await Promise.all([
-    leerCompras(admin, periodos),
+  const [compras, { decisiones, sinTabla }, fudoLeido] = await Promise.all([
+    leerCompras(admin, { periodos }),
     leerDecisiones(admin),
-    ...cuentas.map(leer),
+    leerFudo(desde),
   ])
-  for (const x of leidos) if (x.error) console.error(`[contable/cruce] Fudo de ${NOMBRE_LOCAL[x.local]}:`, x.error)
-  const fudo = {
-    gastos: leidos.flatMap((x) => x.gastos),
-    error: leidos.filter((x) => x.error).map((x) => `${NOMBRE_LOCAL[x.local]}: ${x.error}`).join(' · ') || null,
-  }
+  const enRango = (g: GastoFudo) => g.fecha >= desde && g.fecha <= hasta
+  const leidos = fudoLeido.map((x) => ({ local: x.local, error: x.error, gastos: x.gastos.map((y) => y.gasto).filter(enRango) }))
+  const fudo = { gastos: leidos.flatMap((x) => x.gastos), error: erroresFudo(fudoLeido) }
 
   // Un Fudo que no respondió no cuenta como leído (sus compras no se dan por faltantes de otro)
   const locales: LocalFudo[] = leidos.filter((x) => !x.error).map((x) => x.local)

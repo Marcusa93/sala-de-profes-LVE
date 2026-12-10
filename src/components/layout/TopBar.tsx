@@ -54,6 +54,7 @@ export function TopBar() {
     '/tienda': 'Tienda web',
     '/agenda': 'Agenda',
     '/iva': 'IVA',
+    '/contable/cuentas': 'Cuentas corrientes',
   }
   const pageTitle = PAGE_TITLES[pathname] ?? ''
 
