@@ -110,6 +110,8 @@ export type CruceMes = ResultadoCruce & {
   locales: LocalFudo[]
   comprasDelMes: number
   gastosDelMes: number
+  /** Gastos del mes de cada Fudo leído */
+  gastosPorLocal: Partial<Record<LocalFudo, number>>
   /** Si Fudo no respondió: el cruce sale sin gastos */
   fudoError: string | null
   /** Falta la migración de las decisiones: se ve, pero no se puede marcar nada */

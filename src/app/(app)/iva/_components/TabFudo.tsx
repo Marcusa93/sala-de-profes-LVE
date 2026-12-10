@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { ArrowLeftRight, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { LoadingState } from '@/components/ui/LoadingState'
-import { MOTIVO_ES_DE_LA_24, leerNumeroFudo, type CompraArca, type CruceMes, type Cruzada, type GastoFudo, type Nivel } from '@/lib/contable/cruce'
+import { MOTIVO_ES_DE_LA_24, NOMBRE_LOCAL, leerNumeroFudo, type CompraArca, type CruceMes, type Cruzada, type GastoFudo, type Nivel } from '@/lib/contable/cruce'
 import type { PeriodoIva } from '@/lib/iva/tipos'
 import { aTexto, BOTON, BOTON_SUAVE, enviarIva, fechaCorta, fetcherIva, INPUT, LABEL, leerPlata, nroComprobante, pesos, TARJETA } from './formato'
 
@@ -57,7 +57,7 @@ function LineaGasto({ g, chica }: { g: GastoFudo; chica?: boolean }) {
       <span className="min-w-0 flex-1">
         <span className={cn('block truncate font-semibold text-[#3d2c24]', chica ? 'text-[12px]' : 'text-[12.5px]')}>{g.proveedor ?? 'Sin proveedor'}</span>
         <span className="block truncate text-[10.5px] text-[#7d6c64]">
-          Fudo #{g.id} · {g.tipo ?? 'Sin comprobante'}{g.numero ? ` ${g.numero}` : ''}{g.categoria ? ` · ${g.categoria}` : ''}
+          Fudo {NOMBRE_LOCAL[g.local]} #{g.id} · {g.tipo ?? 'Sin comprobante'}{g.numero ? ` ${g.numero}` : ''}{g.categoria ? ` · ${g.categoria}` : ''}
         </span>
       </span>
       <span className="shrink-0 whitespace-nowrap text-[12px] font-semibold tabular-nums text-[#3d2c24]">{pesos(g.total)}</span>
@@ -242,7 +242,8 @@ export function TabFudo({ periodo, onCambioIva }: { periodo: string; onCambioIva
           <h2 className="text-[14px] font-bold text-[#3d2c24]">Compras de ARCA y gastos de Fudo</h2>
         </div>
         <p className="text-[12px] leading-snug text-[#7d6c64]">
-          {d.comprasDelMes} comprobantes de ARCA y {d.gastosDelMes} gastos de Fudo{soloSantaFe ? ' de Santa Fe' : ''}. <b className="text-[#006d5a]">{d.cruzadas.length} cruzan</b>
+          {d.comprasDelMes} comprobantes de ARCA y {d.gastosDelMes} gastos de Fudo
+          {' ('}{(Object.entries(d.gastosPorLocal) as [keyof typeof NOMBRE_LOCAL, number][]).map(([l, n]) => `${NOMBRE_LOCAL[l]} ${n}`).join(', ')}{')'}. <b className="text-[#006d5a]">{d.cruzadas.length} cruzan</b>
           {d.posibles.length > 0 && <>, <b className="text-[#9a6418]">{d.posibles.length} para confirmar</b></>}.
         </p>
         {soloSantaFe && (
@@ -412,7 +413,7 @@ export function TabFudo({ periodo, onCambioIva }: { periodo: string; onCambioIva
               <li key={x.compra.id} className="rounded-xl bg-white px-2.5 py-2 ring-1 ring-[#f3efe9]">
                 <button type="button" className="w-full text-left" onClick={() => setAbierto(abierto === k ? null : k)}>
                   <LineaCompra c={x.compra} chica />
-                  <p className="pl-12 text-[10.5px] text-[#006d5a]">✓ {COMO[x.nivel]} · {x.gastos.map((g) => `Fudo #${g.id}${g.proveedor ? ` (${g.proveedor})` : ''}`).join(' + ')}</p>
+                  <p className="pl-12 text-[10.5px] text-[#006d5a]">✓ {COMO[x.nivel]} · {x.gastos.map((g) => `Fudo ${NOMBRE_LOCAL[g.local]} #${g.id}${g.proveedor ? ` (${g.proveedor})` : ''}`).join(' + ')}</p>
                 </button>
                 {abierto === k && editable && (
                   <div className="mt-2 border-t border-[#f3efe9] pt-2">

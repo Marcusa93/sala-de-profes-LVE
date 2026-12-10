@@ -1,4 +1,5 @@
 import { fudoFetch, fudoHttp } from '@/lib/fudoClient'
+import type { CuentaFudo } from '@/lib/fudo/cuenta'
 import { descripcionGasto, type CategoriaGasto, type ComprobanteTipo, type DatosGasto } from '@/lib/compras/datos-gasto'
 
 // ---------------------------------------------------------------------------
@@ -126,6 +127,8 @@ export type FudoExpensesMeta = {
 // sinceISO con milisegundos → nunca coincidía y el cache no servía de nada).
 const CACHE_TTL_MS = 30 * 60 * 1000
 let cache: { at: number; expenses: FudoExpense[]; rawCount: number } | null = null
+/** Lo mismo para otras cuentas de Fudo (La 24, solo lectura), por clave */
+const cacheOtras = new Map<string, { at: number; expenses: FudoExpense[]; rawCount: number }>()
 
 function relArray(rel: JsonApiRes['relationships'], key: string): { id: string; type: string }[] {
   const data = rel?.[key]?.data
@@ -159,14 +162,17 @@ export async function fetchFudoExpenses(
  */
 export async function fetchFudoExpensesConMeta(
   sinceISO?: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; /** Otra cuenta de Fudo (La 24); sin esto, Santa Fe */ cuenta?: CuentaFudo } = {},
 ): Promise<FudoExpensesMeta> {
-  if (!options.force && cache && Date.now() - cache.at < CACHE_TTL_MS) {
+  const otra = options.cuenta
+  const guardado = otra ? cacheOtras.get(otra.clave) ?? null : cache
+  if (!options.force && guardado && Date.now() - guardado.at < CACHE_TTL_MS) {
     return {
-      expenses: sinceISO ? cache.expenses.filter((e) => e.date >= sinceISO) : cache.expenses,
-      rawCount: cache.rawCount,
+      expenses: sinceISO ? guardado.expenses.filter((e) => e.date >= sinceISO) : guardado.expenses,
+      rawCount: guardado.rawCount,
     }
   }
+  const pedir = otra ? otra.fetch : fudoFetch
 
   const pageSize = 200
   const rawExpenses: JsonApiRes[] = []
@@ -181,12 +187,15 @@ export async function fetchFudoExpensesConMeta(
 
   try {
     for (let page = 1; page <= 20; page++) {
-      const res = await fudoFetch<ExpensesResponse>(
+      const res = await pedir<ExpensesResponse>(
         // Con fields explícitos: sin fields[expenseItem] Fudo no manda cantidad
         // ni precio de los renglones, y sin fields[expense] no manda monto ni
         // estado (el importador leía todo en 0 y no traía nada, 4/11)
         `/expenses?include=payments,provider,expenseItems.ingredient,expenseItems.product`
         + '&fields[expense]=amount,status,canceled,createdAt,date,receiptNumber,receiptType,expenseCategory,dueDate,description,provider,payments,expenseItems&fields[expenseItem]=price,quantity,ingredient,product'
+        // Otra cuenta: los más nuevos primero, así el tope de 20 páginas
+        // nunca deja afuera lo reciente (Santa Fe queda como estaba)
+        + (otra ? '&sort=-id' : '')
         + `&page[size]=${pageSize}&page[number]=${page}`,
       )
       const data = Array.isArray(res.data) ? res.data : []
@@ -305,7 +314,8 @@ export async function fetchFudoExpensesConMeta(
 
   expenses.sort((a, b) => b.date.localeCompare(a.date))
   const rawCount = rawExpenses.length
-  cache = { at: Date.now(), expenses, rawCount }
+  if (otra) cacheOtras.set(otra.clave, { at: Date.now(), expenses, rawCount })
+  else cache = { at: Date.now(), expenses, rawCount }
 
   return {
     expenses: sinceISO ? expenses.filter((e) => e.date >= sinceISO) : expenses,
@@ -322,6 +332,7 @@ export async function fetchFudoExpensesConMeta(
 // ---------------------------------------------------------------------------
 const META_TTL_MS = 30 * 60 * 1000
 let categoriasCache: { at: number; list: CategoriaGasto[] } | null = null
+const categoriasOtras = new Map<string, { at: number; list: CategoriaGasto[] }>()
 let tiposCache: { at: number; map: Map<ComprobanteTipo, string> } | null = null
 
 /**
@@ -332,11 +343,13 @@ let tiposCache: { at: number; map: Map<ComprobanteTipo, string> } | null = null
  * fields[expenseCategory]; sin eso no venía ningún nombre y la lista quedaba
  * vacía (la categoría no se pedía y los gastos llegaban sin categoría).
  */
-export async function fetchFudoExpenseCategories(): Promise<CategoriaGasto[]> {
-  if (categoriasCache && Date.now() - categoriasCache.at < META_TTL_MS) return categoriasCache.list
+export async function fetchFudoExpenseCategories(cuenta?: CuentaFudo): Promise<CategoriaGasto[]> {
+  const guardado = cuenta ? categoriasOtras.get(cuenta.clave) ?? null : categoriasCache
+  if (guardado && Date.now() - guardado.at < META_TTL_MS) return guardado.list
+  const pedir = cuenta ? cuenta.fetch : fudoFetch
   const todas: { id: string; name: string; active: boolean; parentId: string | null }[] = []
   for (let page = 1; page <= 10; page++) {
-    const res = await fudoFetch<{ data?: JsonApiRes[] }>(
+    const res = await pedir<{ data?: JsonApiRes[] }>(
       `/expense-categories?page[size]=200&page[number]=${page}&sort=name&fields[expenseCategory]=name,active,parentCategory`,
     )
     const data = Array.isArray(res.data) ? res.data : []
@@ -352,7 +365,8 @@ export async function fetchFudoExpenseCategories(): Promise<CategoriaGasto[]> {
   const list = todas
     .filter((c) => c.active && !padres.has(c.id))
     .map((c) => ({ id: c.id, name: c.name, grupo: c.parentId ? nombre.get(c.parentId) ?? null : null }))
-  categoriasCache = { at: Date.now(), list }
+  if (cuenta) categoriasOtras.set(cuenta.clave, { at: Date.now(), list })
+  else categoriasCache = { at: Date.now(), list }
   return list
 }
 
