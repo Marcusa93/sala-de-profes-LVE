@@ -14,6 +14,7 @@ import { TabLibro } from './_components/TabLibro'
 import { TabCompras } from './_components/TabCompras'
 import { TabVentas } from './_components/TabVentas'
 import { TabAjustes } from './_components/TabAjustes'
+import { TabFudo } from './_components/TabFudo'
 
 // ---------------------------------------------------------------------------
 // IVA — libros de compras y ventas y la DDJJ del mes (pedido de Marco, 09/12)
@@ -24,10 +25,11 @@ import { TabAjustes } from './_components/TabAjustes'
 // el resultado. Lo ven los socios y Joaquín (lib/operaciones/acceso).
 // ---------------------------------------------------------------------------
 
-type Tab = 'libro' | 'compras' | 'ventas' | 'ajustes'
+type Tab = 'libro' | 'compras' | 'fudo' | 'ventas' | 'ajustes'
 const TABS: { v: Tab; label: string }[] = [
   { v: 'libro', label: 'Libro' },
   { v: 'compras', label: 'Compras' },
+  { v: 'fudo', label: 'Cruce con Fudo' },
   { v: 'ventas', label: 'Ventas' },
   { v: 'ajustes', label: 'Cargar a mano' },
 ]
@@ -140,6 +142,7 @@ export default function IvaPage() {
 
           {tab === 'libro' && <TabLibro p={data} />}
           {tab === 'compras' && <TabCompras p={data} onCambio={actualizar} />}
+          {tab === 'fudo' && <TabFudo periodo={periodo} onCambioIva={actualizar} />}
           {tab === 'ventas' && <TabVentas p={data} />}
           {tab === 'ajustes' && <TabAjustes key={`${periodo}:${JSON.stringify(data.datos)}`} p={data} onCambio={actualizar} />}
 
@@ -158,6 +161,7 @@ export default function IvaPage() {
               <li><b>Subí los dos archivos de ARCA</b> del mes (Mis Comprobantes Emitidos y Recibidos). La app se da cuenta sola de cuál es cuál.</li>
               <li><b>Compras:</b> la app saca del libro las facturas anuladas con una NC del mismo proveedor y las de $0. Si te pregunta por alguna NC, decidí si anula la factura o no.</li>
               <li><b>Cargá a mano</b> las notas de débito de los bancos (en Compras) y, en «Cargar a mano», las retenciones, las contribuciones del F.931 y, el primer mes, los saldos a favor del mes anterior. Después los saldos pasan solos de un mes al otro.</li>
+              <li><b>Cruce con Fudo:</b> la app une cada compra de ARCA con su gasto en Fudo. Muestra lo que falta cargar en Fudo y las facturas A que están en Fudo pero no en ARCA: esas se suman al IVA con un botón.</li>
               <li><b>Comparar:</b> si cargás lo que presentó el estudio, la declaración muestra si da igual.</li>
               <li><b>Excel:</b> baja la DDJJ, el libro de ventas, el de compras y lo que quedó afuera, para el contador.</li>
             </ol>

@@ -13,6 +13,8 @@ import { MENSAJE_FALTA_TABLA, armarPeriodo, asegurarPeriodo, faltaTablaIva, fech
 // Si viene el total, la diferencia con neto + IVA va a "otros tributos" (las
 // ND de los bancos traen percepciones: en octubre, Macro y BBVA). Sin total,
 // es neto + IVA. La fecha puede ser del mes o de antes (nunca después).
+// Con fudo: { local, id } (una factura A de Fudo que no está en ARCA), queda
+// unida a ese gasto en el cruce con Fudo (lib/contable/cruce).
 // ---------------------------------------------------------------------------
 
 export const dynamic = 'force-dynamic'
@@ -60,6 +62,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ per
       return NextResponse.json({ error: `El IVA no coincide con el ${alicuota}% del neto (sería ${r2((neto * alicuota) / 100)})` }, { status: 400 })
     }
     const nota = String(b.nota ?? '').trim().slice(0, 500) || null
+    const fudo = b.fudo as { local?: unknown; id?: unknown } | null | undefined
+    const gastoFudo = fudo && (fudo.local === 'santa_fe' || fudo.local === 'la_24') && /^\d{1,12}$/.test(String(fudo.id ?? ''))
+      ? { local: fudo.local, id: String(fudo.id) }
+      : null
+    if (fudo && !gastoFudo) return NextResponse.json({ error: 'Gasto de Fudo inválido' }, { status: 400 })
 
     const admin = auth.sesion.admin
     try {
@@ -103,14 +110,24 @@ export async function POST(request: Request, { params }: { params: Promise<{ per
       throw error
     }
 
+    const nuevoId = (data as { id: string }).id
+    if (gastoFudo) {
+      // Unida al gasto de Fudo: si ese gasto estaba unido a otra compra o
+      // marcado como revisado, se reemplaza. Sin la tabla del cruce, se sigue.
+      const cruce = () => admin.from('contable_cruce_fudo')
+      const borrar = await cruce().delete().eq('fudo_local', gastoFudo.local).eq('fudo_expense_id', gastoFudo.id).in('tipo', ['vinculo', 'fudo_sin_arca'])
+      const unir = borrar.error ? borrar : await cruce().insert({ tipo: 'vinculo', comprobante_id: nuevoId, fudo_local: gastoFudo.local, fudo_expense_id: gastoFudo.id, creado_por: auth.sesion.userId })
+      if (unir.error && !faltaTablaIva(unir.error)) console.error('[iva/comprobantes] no se pudo unir con el gasto de Fudo', unir.error)
+    }
+
     await logAudit(admin, {
       userId: auth.sesion.userId,
       userName: auth.sesion.nombre,
       action: 'iva_comprobante_manual',
       module: 'contable',
       entityType: 'iva_comprobante',
-      entityId: (data as { id: string }).id,
-      description: `Cargó a mano ${info.desc} ${pv}-${numero} de ${denominacion} (IVA ${iva}) en ${nombrePeriodo(periodo)}`,
+      entityId: nuevoId,
+      description: `Cargó a mano ${info.desc} ${pv}-${numero} de ${denominacion} (IVA ${iva}) en ${nombrePeriodo(periodo)}${gastoFudo ? `, desde el gasto #${gastoFudo.id} de Fudo` : ''}`,
     })
     return NextResponse.json(await armarPeriodo(admin, periodo, true))
   } catch (err) {
