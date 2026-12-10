@@ -11,6 +11,7 @@ import { procesarDescartablesParaLlevar } from '@/lib/stock/descartables'
 import { avisosOperativos, verificarMarcadosAtiempo } from '@/lib/avisos/operativos'
 import { procesarEnvios } from '@/lib/envios/salientes'
 import { reintentarCatalogo24 } from '@/lib/produccion/lista'
+import { conexionLve, controlarConexion, refrescarRedes } from '@/lib/egresados/redes'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/fudo-pulso — cada 10 minutos (pg_cron en Supabase)
@@ -56,6 +57,15 @@ export async function GET(request: NextRequest) {
       .update({ status: 'failed', error_message: 'Se cortó sin terminar (tiempo máximo)', completed_at: new Date().toISOString() })
       .eq('status', 'pending').lt('created_at', new Date(Date.now() - 60 * 60_000).toISOString()).select('id')
     return data?.length ?? 0
+  })
+
+  // 1b. Redes de los abanderados (no depende de Fudo): tarjetas cada 3 h y control
+  //     de la conexión con el Instagram de LVE cada 6 h. Sin conexión no hace nada.
+  await paso('redes_abanderados', async () => {
+    const con = await conexionLve()
+    if (!con) return 'sin conexión'
+    if (!con.revisado_at || Date.now() - new Date(con.revisado_at).getTime() > 6 * 3600_000) await controlarConexion()
+    return refrescarRedes()
   })
 
   if (error) return NextResponse.json({ ok: false, fudo: error, ...out })
