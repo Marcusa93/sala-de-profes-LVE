@@ -12,6 +12,7 @@ import { avisosOperativos, verificarMarcadosAtiempo } from '@/lib/avisos/operati
 import { procesarEnvios } from '@/lib/envios/salientes'
 import { reintentarCatalogo24 } from '@/lib/produccion/lista'
 import { conexionLve, controlarConexion, refrescarRedes } from '@/lib/egresados/redes'
+import { recordatorios as recordatoriosLibreta } from '@/lib/egresados/push'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/fudo-pulso — cada 10 minutos (pg_cron en Supabase)
@@ -67,6 +68,8 @@ export async function GET(request: NextRequest) {
     if (!con.revisado_at || Date.now() - new Date(con.revisado_at).getTime() > 6 * 3600_000) await controlarConexion()
     return refrescarRedes()
   })
+  // 1c. Avisos push a las libretas: historias por vencer, lunes, suspensiones, publicación del mes
+  await paso('avisos_libreta', () => recordatoriosLibreta())
 
   if (error) return NextResponse.json({ ok: false, fudo: error, ...out })
 
