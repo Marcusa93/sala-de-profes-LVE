@@ -14,14 +14,45 @@ const num = (v: unknown) => (v == null ? null : Number(v))
 
 export const MENSAJE_FALTA_TABLA_CUENTAS = 'Falta correr la migración 20261221_contable_cuentas_corrientes.sql en la base de Santa Fe.'
 
-async function leerGuardados(admin: SupabaseClient): Promise<{ guardados: ProveedorGuardado[]; manuales: MovimientoManual[]; sinTabla: boolean }> {
-  const [prov, movs] = await Promise.all([
+export const MENSAJE_FALTA_CHEQUES = 'Falta correr la migración 20261222_contable_cheques.sql en la base de Santa Fe.'
+
+const COLUMNAS_BASE = 'id, cuit, tipo, fecha, importe, medio, cuenta, numero, fecha_cobro, nota'
+const COLUMNAS_MOVIMIENTO = `${COLUMNAS_BASE}, cheque_estado, cheque_debitado_el, cheque_motivo`
+/** Falta una columna: la migración de cheques (20261222) no está corrida */
+export const faltaColumna = (err: unknown) => (err as { code?: string } | null)?.code === '42703'
+
+const dia = (v: unknown) => (v ? String(v).slice(0, 10) : null)
+export const aMovimiento = (d: Record<string, unknown>): MovimientoManual => ({
+  id: String(d.id),
+  cuit: String(d.cuit),
+  tipo: d.tipo === 'ajuste' ? 'ajuste' : 'pago',
+  fecha: String(d.fecha).slice(0, 10),
+  importe: Number(d.importe),
+  medio: (d.medio as MovimientoManual['medio']) ?? null,
+  cuenta: (d.cuenta as string | null) ?? null,
+  numero: (d.numero as string | null) ?? null,
+  fecha_cobro: dia(d.fecha_cobro),
+  nota: (d.nota as string | null) ?? null,
+  // Sin la migración de cheques, todos quedan por debitar
+  cheque_estado: (d.cheque_estado as MovimientoManual['cheque_estado']) ?? (d.medio === 'cheque' || d.medio === 'echeq' ? 'pendiente' : null),
+  cheque_debitado_el: dia(d.cheque_debitado_el),
+  cheque_motivo: (d.cheque_motivo as string | null) ?? null,
+})
+
+type Guardados = { guardados: ProveedorGuardado[]; manuales: MovimientoManual[]; sinTabla: boolean; sinCheques: boolean }
+
+export async function leerGuardados(admin: SupabaseClient): Promise<Guardados> {
+  const movimientos = (columnas: string) => admin.from('contable_movimientos').select(columnas).order('fecha').limit(10000)
+  const [prov, primero] = await Promise.all([
     admin.from('contable_proveedores').select('cuit, nombre, en_cuenta_corriente, saldo_inicial, saldo_al, fudo_vinculados, fudo_excluidos, nota'),
-    admin.from('contable_movimientos').select('id, cuit, tipo, fecha, importe, medio, cuenta, numero, fecha_cobro, nota').order('fecha').limit(10000),
+    movimientos(COLUMNAS_MOVIMIENTO),
   ])
+  let movs = primero
+  const sinCheques = faltaColumna(movs.error)
+  if (sinCheques) movs = await movimientos(COLUMNAS_BASE)
   if (prov.error || movs.error) {
     const err = prov.error ?? movs.error
-    if (faltaTablaIva(err)) return { guardados: [], manuales: [], sinTabla: true }
+    if (faltaTablaIva(err)) return { guardados: [], manuales: [], sinTabla: true, sinCheques: true }
     throw err
   }
   return {
@@ -35,19 +66,9 @@ async function leerGuardados(admin: SupabaseClient): Promise<{ guardados: Provee
       fudo_excluidos: (d.fudo_excluidos as string[] | null) ?? [],
       nota: (d.nota as string | null) ?? null,
     })),
-    manuales: ((movs.data ?? []) as Record<string, unknown>[]).map((d) => ({
-      id: String(d.id),
-      cuit: String(d.cuit),
-      tipo: d.tipo === 'ajuste' ? 'ajuste' : 'pago',
-      fecha: String(d.fecha).slice(0, 10),
-      importe: Number(d.importe),
-      medio: (d.medio as MovimientoManual['medio']) ?? null,
-      cuenta: (d.cuenta as string | null) ?? null,
-      numero: (d.numero as string | null) ?? null,
-      fecha_cobro: d.fecha_cobro ? String(d.fecha_cobro).slice(0, 10) : null,
-      nota: (d.nota as string | null) ?? null,
-    })),
+    manuales: ((movs.data ?? []) as unknown as Record<string, unknown>[]).map(aMovimiento),
     sinTabla: false,
+    sinCheques,
   }
 }
 

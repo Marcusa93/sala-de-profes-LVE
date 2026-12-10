@@ -9,6 +9,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { LoadingState } from '@/components/ui/LoadingState'
 import { NOMBRE_LOCAL } from '@/lib/contable/cruce'
+import { CUENTAS_BANCO } from '@/lib/contable/cheques'
 import { MEDIOS, type DetalleCuenta, type DetalleRespuesta, type MedioPago, type Movimiento } from '@/lib/contable/cuentas'
 import { aTexto, BOTON, BOTON_SUAVE, enviarIva, fechaCorta, fetcherIva, INPUT, LABEL, leerPlata, pesos, TARJETA } from '../../../iva/_components/formato'
 import { textoSaldo } from '../_components/saldo'
@@ -23,7 +24,6 @@ type Respuesta = DetalleRespuesta | { disponible: false; error: string }
 
 const CHICO = 'rounded-full bg-[#f3efe9] px-3 py-1.5 text-[11.5px] font-bold text-[#3d2c24] active:scale-[0.97] disabled:opacity-50'
 const hoy = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
-const CUENTAS = ['ICBC', 'BBVA', 'Macro']
 const ORIGEN: Record<Movimiento['origen'], string> = { arca: 'ARCA', fudo: 'Fudo', app: 'Cargado acá' }
 
 /** "-1.234,50" → -1234.5 (los saldos pueden ser a favor) */
@@ -84,8 +84,9 @@ function CargarMovimiento({ c, onListo, onCancelar }: { c: DetalleCuenta; onList
     const n = leerPlata(importe)
     if (!n) return void toast.error('Poné el importe')
     if (tipo === 'ajuste' && !nota.trim()) return void toast.error('Contá en la nota por qué es el ajuste')
+    if (tipo === 'pago' && esCheque && !numero.trim()) return void toast.error('Poné el número del cheque')
     setGuardando(true)
-    const r = await enviarIva('/api/contable/cuentas', {
+    const r = await enviarIva<{ ok: true; aviso?: string | null }>('/api/contable/cuentas', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -94,13 +95,14 @@ function CargarMovimiento({ c, onListo, onCancelar }: { c: DetalleCuenta; onList
         medio: tipo === 'pago' ? medio : null,
         cuenta: tipo === 'pago' && medio !== 'efectivo' ? cuenta : null,
         numero: tipo === 'pago' ? numero : null,
-        fecha_cobro: tipo === 'pago' && esCheque && cobro ? cobro : null,
+        fecha_cobro: tipo === 'pago' && esCheque ? cobro || fecha : null,
         nota,
       }),
     })
     setGuardando(false)
     if (!r.ok) return void toast.error(r.error)
-    toast.success(tipo === 'pago' ? 'Pago cargado' : 'Ajuste cargado')
+    if (r.data.aviso) toast.info(r.data.aviso, { duration: 8000 })
+    else toast.success(tipo === 'pago' ? (esCheque ? 'Cheque cargado: también está en Cheques' : 'Pago cargado') : 'Ajuste cargado')
     onListo()
   }
 
@@ -129,18 +131,18 @@ function CargarMovimiento({ c, onListo, onCancelar }: { c: DetalleCuenta; onList
           </div>
           {medio !== 'efectivo' && (
             <div className="flex flex-wrap gap-1.5">
-              {CUENTAS.map((x) => <button key={x} type="button" className={chip(cuenta === x)} onClick={() => setCuenta(x)}>{x}</button>)}
+              {CUENTAS_BANCO.map((x) => <button key={x} type="button" className={chip(cuenta === x)} onClick={() => setCuenta(x)}>{x}</button>)}
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1">
               <span className={LABEL}>{esCheque ? 'N° de cheque' : 'N° de operación'}</span>
-              <input className={INPUT} value={numero} onChange={(e) => setNumero(e.target.value)} placeholder="Opcional" />
+              <input className={INPUT} value={numero} onChange={(e) => setNumero(e.target.value)} placeholder={esCheque ? '' : 'Opcional'} />
             </label>
             {esCheque && (
               <label className="space-y-1">
                 <span className={LABEL}>Se cobra desde</span>
-                <input type="date" className={INPUT} value={cobro} onChange={(e) => setCobro(e.target.value)} />
+                <input type="date" className={INPUT} value={cobro || fecha} min={fecha} onChange={(e) => setCobro(e.target.value)} />
               </label>
             )}
           </div>
@@ -251,8 +253,8 @@ export default function CuentaProveedorPage() {
                     <span className="block text-[12px] font-semibold leading-snug text-[#3d2c24]">{m.detalle}</span>
                     <span className="block text-[10.5px] text-[#a39e97]">{ORIGEN[m.origen]} · saldo {pesos(m.saldo)}</span>
                   </span>
-                  <span className={cn('shrink-0 whitespace-nowrap text-[12.5px] font-bold tabular-nums', m.debe ? 'text-[#3d2c24]' : 'text-[#006d5a]')}>
-                    {m.debe ? `+${pesos(m.debe)}` : `−${pesos(m.haber)}`}
+                  <span className={cn('shrink-0 whitespace-nowrap text-[12.5px] font-bold tabular-nums', m.importeAnulado != null ? 'text-[#a39e97] line-through' : m.debe ? 'text-[#3d2c24]' : 'text-[#006d5a]')}>
+                    {m.importeAnulado != null ? pesos(m.importeAnulado) : m.debe ? `+${pesos(m.debe)}` : `−${pesos(m.haber)}`}
                   </span>
                   {m.movimientoId && editable && (
                     <button

@@ -23,6 +23,10 @@ export const SALDO_AL_INICIAL = '2026-11-30'
 
 export const MEDIOS = { transferencia: 'Transferencia', cheque: 'Cheque', echeq: 'E-cheq', efectivo: 'Efectivo', otro: 'Otro' } as const
 export type MedioPago = keyof typeof MEDIOS
+export const esCheque = (medio: string | null | undefined): medio is 'cheque' | 'echeq' => medio === 'cheque' || medio === 'echeq'
+
+/** Estado de un cheque emitido (lib/contable/cheques) */
+export type EstadoCheque = 'pendiente' | 'debitado' | 'anulado'
 
 /** contable_proveedores */
 export type ProveedorGuardado = {
@@ -48,6 +52,10 @@ export type MovimientoManual = {
   numero: string | null
   fecha_cobro: string | null
   nota: string | null
+  /** Solo los cheques y e-cheq */
+  cheque_estado: EstadoCheque | null
+  cheque_debitado_el: string | null
+  cheque_motivo: string | null
 }
 
 /** Un gasto de Fudo con sus pagos reales (sin la «Cta. Cte.») */
@@ -79,6 +87,8 @@ export type Movimiento = {
   origen: 'arca' | 'fudo' | 'app'
   /** Cargado en la app: se puede borrar */
   movimientoId?: string
+  /** Cheque anulado o rechazado: no cuenta; el importe que tenía */
+  importeAnulado?: number
 }
 
 export type VinculoFudo = { clave: string; local: LocalFudo; nombre: string | null; origen: 'aprendido' | 'manual' }
@@ -194,18 +204,29 @@ export function armarCuentas(p: {
     })
   }
 
+  const dm = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`
   for (const m of p.manuales) {
+    // Lo de antes del saldo inicial ya está adentro (los cheques viejos se cargan solo para el control)
     if (m.fecha <= saldoAl(m.cuit)) continue
-    const partes = [m.medio ? MEDIOS[m.medio] : null, m.cuenta, m.numero ? `N° ${m.numero}` : null, m.fecha_cobro ? `cobro ${m.fecha_cobro.slice(8, 10)}/${m.fecha_cobro.slice(5, 7)}` : null, m.nota].filter(Boolean)
+    const anulado = m.cheque_estado === 'anulado'
+    const estado = !esCheque(m.medio)
+      ? null
+      : anulado
+        ? `ANULADO${m.cheque_motivo ? `: ${m.cheque_motivo}` : ''}`
+        : m.cheque_estado === 'debitado' && m.cheque_debitado_el
+          ? `debitado el ${dm(m.cheque_debitado_el)}`
+          : m.fecha_cobro ? `se debita desde el ${dm(m.fecha_cobro)}` : 'por debitar'
+    const partes = [m.medio ? MEDIOS[m.medio] : null, m.cuenta, m.numero ? `N° ${m.numero}` : null, estado, m.nota].filter(Boolean)
     agregar(m.cuit, {
       clave: `app:${m.id}`,
       fecha: m.fecha,
       tipo: m.tipo,
       detalle: `${m.tipo === 'pago' ? 'Pago' : 'Ajuste'}${partes.length ? ` · ${partes.join(' · ')}` : ''}`,
-      debe: m.tipo === 'ajuste' && m.importe > 0 ? m.importe : 0,
-      haber: m.tipo === 'pago' ? m.importe : m.importe < 0 ? -m.importe : 0,
+      debe: !anulado && m.tipo === 'ajuste' && m.importe > 0 ? m.importe : 0,
+      haber: anulado ? 0 : m.tipo === 'pago' ? m.importe : m.importe < 0 ? -m.importe : 0,
       origen: 'app',
       movimientoId: m.id,
+      ...(anulado ? { importeAnulado: m.importe } : {}),
     })
   }
 

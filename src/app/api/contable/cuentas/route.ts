@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
-import { MEDIOS, type MedioPago } from '@/lib/contable/cuentas'
-import { MENSAJE_FALTA_TABLA_CUENTAS, armarCuentasCorrientes } from '@/lib/contable/cuentas-servidor'
+import { MEDIOS, esCheque, type MedioPago } from '@/lib/contable/cuentas'
+import { numeroCheque } from '@/lib/contable/cheques'
+import { MENSAJE_FALTA_CHEQUES, MENSAJE_FALTA_TABLA_CUENTAS, armarCuentasCorrientes, faltaColumna } from '@/lib/contable/cuentas-servidor'
 import { MENSAJE_FALTA_TABLA, faltaTablaIva, plata, sesionIva } from '@/lib/iva/servidor'
 
 // ---------------------------------------------------------------------------
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
     const necesitaCuit = b.accion !== 'borrar_movimiento'
     if (necesitaCuit && cuit.length !== 11) return NextResponse.json({ error: 'El CUIT tiene que tener 11 números' }, { status: 400 })
     let descripcion = ''
+    let aviso: string | null = null
 
     switch (b.accion) {
       case 'guardar': {
@@ -127,11 +129,31 @@ export async function POST(request: Request) {
         }
         const medio = b.medio == null || b.medio === '' ? null : String(b.medio)
         if (medio && !(medio in MEDIOS)) return NextResponse.json({ error: 'Medio inválido' }, { status: 400 })
-        const fechaCobro = b.fecha_cobro ? String(b.fecha_cobro) : null
+        const cheque = tipo === 'pago' && esCheque(medio)
+        const cuenta = texto(b.cuenta, 60)
+        const numero = texto(b.numero, 60)
+        // Un cheque al día se cobra desde el mismo día en que se da
+        const fechaCobro = b.fecha_cobro ? String(b.fecha_cobro) : cheque ? fecha : null
         if (fechaCobro && !FECHA.test(fechaCobro)) return NextResponse.json({ error: 'Fecha de cobro inválida' }, { status: 400 })
+        if (cheque) {
+          if (!numero) return NextResponse.json({ error: 'Poné el número del cheque' }, { status: 400 })
+          if (!cuenta) return NextResponse.json({ error: 'Elegí el banco del cheque' }, { status: 400 })
+          const maxCobro = new Date(Date.parse(`${fecha}T12:00:00Z`) + 366 * 86_400_000).toISOString().slice(0, 10)
+          if (fechaCobro! < fecha || fechaCobro! > maxCobro) return NextResponse.json({ error: 'La fecha de cobro tiene que ser desde el día que se dio el cheque y hasta un año después' }, { status: 400 })
+          // El mismo número del mismo banco no puede estar dos veces (salvo que uno se haya anulado)
+          const { data: otros, error: e1 } = await admin.from('contable_movimientos').select('numero, cuenta, cheque_estado').in('medio', ['cheque', 'echeq'])
+          if (e1) throw e1
+          const repetido = ((otros ?? []) as { numero: string | null; cuenta: string | null; cheque_estado: string | null }[]).some(
+            (o) => o.cheque_estado !== 'anulado' && numeroCheque(o.numero) === numeroCheque(numero) && (o.cuenta ?? '').toLowerCase() === cuenta.toLowerCase(),
+          )
+          if (repetido) return NextResponse.json({ error: `Ya está cargado el cheque N° ${numero} de ${cuenta}` }, { status: 409 })
+        }
         const fila = await asegurar(admin, cuit, nombre, userId)
+        const alSaldo = `${fila.saldo_al.slice(8, 10)}/${fila.saldo_al.slice(5, 7)}`
         if (fecha <= fila.saldo_al) {
-          return NextResponse.json({ error: `Eso ya está dentro del saldo al ${fila.saldo_al.slice(8, 10)}/${fila.saldo_al.slice(5, 7)}: la fecha tiene que ser posterior` }, { status: 400 })
+          // Los cheques de antes se cargan igual: son para el control del banco, no para la cuenta
+          if (!cheque) return NextResponse.json({ error: `Eso ya está dentro del saldo al ${alSaldo}: la fecha tiene que ser posterior` }, { status: 400 })
+          aviso = `Es de antes del ${alSaldo}: ya está dentro del saldo de ${fila.nombre}, así que solo cuenta para el control de cheques`
         }
         const { error } = await admin.from('contable_movimientos').insert({
           cuit,
@@ -139,14 +161,17 @@ export async function POST(request: Request) {
           fecha,
           importe: Math.round(importe * 100) / 100,
           medio: medio as MedioPago | null,
-          cuenta: texto(b.cuenta, 60),
-          numero: texto(b.numero, 60),
+          cuenta,
+          numero,
           fecha_cobro: fechaCobro,
           nota: texto(b.nota, 300),
           creado_por: userId,
+          ...(cheque ? { cheque_estado: 'pendiente' } : {}),
         })
         if (error) throw error
-        descripcion = `Cargó ${tipo === 'pago' ? 'un pago' : 'un ajuste'} de ${pesos(importe)} a ${fila.nombre} (${cuit}) del ${fecha}${medio ? ` (${MEDIOS[medio as MedioPago]})` : ''}`
+        descripcion = cheque
+          ? `Cargó el ${MEDIOS[medio as MedioPago].toLowerCase()} N° ${numero} de ${cuenta} por ${pesos(importe)} a ${fila.nombre} (${cuit}), dado el ${fecha}, se cobra desde el ${fechaCobro}`
+          : `Cargó ${tipo === 'pago' ? 'un pago' : 'un ajuste'} de ${pesos(importe)} a ${fila.nombre} (${cuit}) del ${fecha}${medio ? ` (${MEDIOS[medio as MedioPago]})` : ''}`
         break
       }
       case 'borrar_movimiento': {
@@ -172,9 +197,10 @@ export async function POST(request: Request) {
       entityId: cuit || undefined,
       description: descripcion,
     })
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, aviso })
   } catch (err) {
     if (faltaTablaIva(err)) return NextResponse.json({ error: MENSAJE_FALTA_TABLA_CUENTAS }, { status: 503 })
+    if (faltaColumna(err)) return NextResponse.json({ error: MENSAJE_FALTA_CHEQUES }, { status: 503 })
     console.error('[contable/cuentas POST]', err)
     return NextResponse.json({ error: 'No se pudo guardar' }, { status: 500 })
   }

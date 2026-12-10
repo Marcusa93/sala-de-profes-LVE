@@ -31,6 +31,7 @@ import {
   CalendarCheck,
   Landmark,
   HandCoins,
+  Banknote,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { AppRole } from '@/types/database'
@@ -135,6 +136,7 @@ const SOCIO_MORE: ExpandableNavItem = {
       items: [
         { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
         { label: 'Cuentas corrientes', href: '/contable/cuentas', icon: HandCoins, description: 'Lo que se le debe a cada proveedor: facturas de ARCA y pagos de Fudo de los dos locales', requiere: 'operaciones' },
+        { label: 'Cheques', href: '/contable/cheques', icon: Banknote, description: 'Cheques y e-cheq entregados: cuánto sale del banco y cuándo', requiere: 'operaciones' },
       ],
     },
     {
@@ -205,6 +207,7 @@ const ENCARGADO_MORE: ExpandableNavItem = {
       items: [
         { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
         { label: 'Cuentas corrientes', href: '/contable/cuentas', icon: HandCoins, description: 'Lo que se le debe a cada proveedor: facturas de ARCA y pagos de Fudo de los dos locales', requiere: 'operaciones' },
+        { label: 'Cheques', href: '/contable/cheques', icon: Banknote, description: 'Cheques y e-cheq entregados: cuánto sale del banco y cuándo', requiere: 'operaciones' },
       ],
     },
     {
