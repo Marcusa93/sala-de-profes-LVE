@@ -35,6 +35,8 @@ export async function POST(request: Request) {
       await procesarAvisoMp(tipo, dataId)
       return NextResponse.json({ ok: true })
     } catch (err) {
+      // Avisos de prueba de MP o ids que no son nuestros: 200 para que no reintente.
+      if ((err as { codigo?: string }).codigo === 'mp_no_existe') return NextResponse.json({ ok: true })
       console.error(`[club] webhook MP ${tipo} ${dataId}: ${detalleError(err)}`)
       return NextResponse.json({ ok: false }, { status: 500 })
     }
