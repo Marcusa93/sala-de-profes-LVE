@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { tiendaAdmin } from '@/lib/tienda/db'
 import { aplicarPago, firmaWebhookValida, leerPago, mpConfigurado } from '@/lib/tienda/mercadopago'
 import { detalleError } from '@/lib/tienda/respuestas'
+import { procesarAvisoMp } from '@/lib/egresados/club'
 
 // ---------------------------------------------------------------------------
 // POST /api/tienda/mercadopago/webhook — avisos de Mercado Pago
@@ -23,6 +24,21 @@ export async function POST(request: Request) {
 
   const tipo = String(body?.type ?? body?.topic ?? url.searchParams.get('type') ?? url.searchParams.get('topic') ?? '')
   const dataId = String(body?.data?.id ?? url.searchParams.get('data.id') ?? url.searchParams.get('id') ?? '')
+
+  // Suscripciones del Club LVE (débito automático): misma app de MP, mismo webhook.
+  if (/preapproval|authorized_payment/.test(tipo) && /^[\w-]{1,80}$/.test(dataId)) {
+    if (firmaWebhookValida(request, url.searchParams.get('data.id') ?? dataId) === false) {
+      console.error('[club] webhook MP con firma inválida: descartado')
+      return NextResponse.json({ ok: false }, { status: 401 })
+    }
+    try {
+      await procesarAvisoMp(tipo, dataId)
+      return NextResponse.json({ ok: true })
+    } catch (err) {
+      console.error(`[club] webhook MP ${tipo} ${dataId}: ${detalleError(err)}`)
+      return NextResponse.json({ ok: false }, { status: 500 })
+    }
+  }
 
   if (tipo !== 'payment' || !/^\d{1,30}$/.test(dataId)) return NextResponse.json({ ok: true })
 

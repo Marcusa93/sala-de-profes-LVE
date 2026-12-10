@@ -13,6 +13,7 @@ import { procesarEnvios } from '@/lib/envios/salientes'
 import { reintentarCatalogo24 } from '@/lib/produccion/lista'
 import { conexionLve, controlarConexion, refrescarRedes } from '@/lib/egresados/redes'
 import { recordatorios as recordatoriosLibreta } from '@/lib/egresados/push'
+import { mantenimientoClub } from '@/lib/egresados/club'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/fudo-pulso — cada 10 minutos (pg_cron en Supabase)
@@ -70,6 +71,8 @@ export async function GET(request: NextRequest) {
   })
   // 1c. Avisos push a las libretas: historias por vencer, lunes, suspensiones, publicación del mes
   await paso('avisos_libreta', () => recordatoriosLibreta())
+  // 1d. Club LVE: planes vencidos vuelven a Gratis y se repasan las suscripciones de MP
+  await paso('club_lve', () => mantenimientoClub())
 
   if (error) return NextResponse.json({ ok: false, fudo: error, ...out })
 
