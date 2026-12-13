@@ -95,10 +95,14 @@ async function calcular(admin: SupabaseClient) {
     gastoDelMes: () => true,
   })
   const cuitPorGasto: Record<string, string> = {}
-  for (const x of cruce.cruzadas) for (const g of x.gastos) cuitPorGasto[`${g.local}:${g.id}`] = x.compra.doc_nro
+  const comprasCruzadas: string[] = []
+  for (const x of cruce.cruzadas) {
+    comprasCruzadas.push(String(x.compra.id))
+    for (const g of x.gastos) cuitPorGasto[`${g.local}:${g.id}`] = x.compra.doc_nro
+  }
   const aprendidos = Object.fromEntries(Object.entries(cruce.proveedores).map(([k, v]) => [k, v.cuit]))
 
-  const resultado = armarCuentas({ guardados, manuales, compras, gastos: gastos.map((g) => g.conPagos), aprendidos, cuitPorGasto })
+  const resultado = armarCuentas({ guardados, manuales, compras, gastos: gastos.map((g) => g.conPagos), aprendidos, cuitPorGasto, comprasCruzadas })
   const arcaHasta = compras.filter((c) => c.origen === 'arca').reduce<string | null>((max, c) => (!max || c.fecha > max ? c.fecha : max), null)
   const nombres = new Map<string, string>()
   for (const c of compras) if (!nombres.has(c.doc_nro)) nombres.set(c.doc_nro, c.denominacion ?? c.doc_nro)

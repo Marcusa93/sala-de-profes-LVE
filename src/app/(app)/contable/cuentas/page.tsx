@@ -33,11 +33,15 @@ function FilaCuenta({ c }: { c: CuentaProveedor }) {
           <span className="block truncate text-[13px] font-bold text-[#3d2c24]">{c.nombre}</span>
           <span className="flex flex-wrap items-center gap-1 text-[10.5px] text-[#a39e97]">
             CUIT {c.cuit}
-            {c.enCuentaCorriente && c.saldoInicial == null && <span className="rounded-full bg-[#fdf3e3] px-1.5 py-px font-bold text-[#9a6418]">Falta el saldo al {fechaCorta(c.saldoAl)}</span>}
+            {c.enCuentaCorriente && c.saldoInicialOrigen === 'falta' && <span className="rounded-full bg-[#fdf3e3] px-1.5 py-px font-bold text-[#9a6418]">Falta el saldo al {fechaCorta(c.saldoAl)}</span>}
             {c.sinPagarFudo.cantidad > 0 && <span className="rounded-full bg-[#f3efe9] px-1.5 py-px font-semibold text-[#7d6c64]">Fudo: {c.sinPagarFudo.cantidad} sin pagar</span>}
           </span>
         </span>
-        <span className={cn('shrink-0 whitespace-nowrap text-[13px] font-bold tabular-nums', s.cls)}>{s.txt}</span>
+        <span className="shrink-0 text-right">
+          <span className={cn('block whitespace-nowrap text-[13px] font-bold tabular-nums', s.cls)}>{s.txt}</span>
+          {c.saldo > 0.009 && <span className="block text-[10px] text-[#a39e97]">le debemos</span>}
+          {c.fuenteCompras === 'fudo' && Math.abs(c.saldo - c.sinPagarFudo.total) > 1 && <span className="block text-[10px] font-semibold text-[#9a6418]">Fudo: {pesos(c.sinPagarFudo.total)}</span>}
+        </span>
         <ChevronRight className="size-4 shrink-0 text-[#a39e97]" />
       </Link>
     </li>
@@ -100,7 +104,7 @@ export default function CuentasCorrientesPage() {
   const d = data
 
   const debemos = d.cuentas.reduce((s, c) => s + Math.max(0, c.saldo), 0)
-  const faltanSaldos = d.cuentas.filter((c) => c.saldoInicial == null).length
+  const faltanSaldos = d.cuentas.filter((c) => c.saldoInicialOrigen === 'falta').length
   const sugeridos = d.otros.filter((c) => c.sinPagarFudo.cantidad > 0).slice(0, 8)
 
   return (
@@ -111,7 +115,7 @@ export default function CuentasCorrientesPage() {
         <p className="text-[11px] font-semibold uppercase tracking-wider text-[#a39e97]">Le debemos a proveedores</p>
         <p className="font-display text-2xl font-bold tabular-nums text-[#3d2c24]">{pesos(debemos)}</p>
         <p className="text-[11.5px] leading-snug text-[#7d6c64]">
-          Saldo de cada proveedor al 30/11, más las facturas de ARCA{d.arcaHasta ? ` (cargadas en IVA hasta el ${fechaCorta(d.arcaHasta)})` : ''}, menos los pagos de Fudo y los que se cargan acá.
+          Saldo de cada proveedor al 30/11, más las compras cargadas en Fudo (o las facturas de ARCA si el proveedor no está en Fudo), menos los pagos de Fudo y los que se cargan acá. Tocá un proveedor para ver de dónde sale cada peso.
         </p>
         {faltanSaldos > 0 && <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">Falta el saldo al 30/11 de {faltanSaldos} {faltanSaldos === 1 ? 'proveedor' : 'proveedores'}: sin eso, el total no es real.</p>}
         {!d.locales.includes('la_24') && !d.fudoError && <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">No se están leyendo los pagos del Fudo de la 24.</p>}

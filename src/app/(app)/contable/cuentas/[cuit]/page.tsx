@@ -15,9 +15,10 @@ import { aTexto, BOTON, BOTON_SUAVE, enviarIva, fechaCorta, fetcherIva, INPUT, L
 import { textoSaldo } from '../_components/saldo'
 
 // ---------------------------------------------------------------------------
-// La cuenta corriente de un proveedor: saldo al 30/11, movimientos (facturas
-// de ARCA, pagos de Fudo y de la app), pagos que no pasan por Fudo y los
-// proveedores de Fudo que son este CUIT
+// La cuenta corriente de un proveedor: saldo al 30/11 (desglosado gasto por
+// gasto si sale de Fudo), movimientos (compras de Fudo o facturas de ARCA,
+// pagos de Fudo y de la app), pagos que no pasan por Fudo, el control contra
+// Fudo y ARCA, y los proveedores de Fudo que son este CUIT
 // ---------------------------------------------------------------------------
 
 type Respuesta = DetalleRespuesta | { disponible: false; error: string }
@@ -35,10 +36,11 @@ function leerConSigno(txt: string): number | null {
 }
 
 function SaldoInicial({ c, editable, onGuardar }: { c: DetalleCuenta; editable: boolean; onGuardar: (body: Record<string, unknown>) => Promise<boolean> }) {
-  const [saldo, setSaldo] = useState(c.saldoInicial == null ? '' : aTexto(c.saldoInicial))
+  const cargado = c.saldoInicialOrigen === 'cargado' ? c.saldoInicial : null
+  const [saldo, setSaldo] = useState(cargado == null ? '' : aTexto(cargado))
   const [al, setAl] = useState(c.saldoAl)
   const [guardando, setGuardando] = useState(false)
-  const cambio = saldo !== (c.saldoInicial == null ? '' : aTexto(c.saldoInicial)) || al !== c.saldoAl
+  const cambio = saldo !== (cargado == null ? '' : aTexto(cargado)) || al !== c.saldoAl
 
   async function guardar() {
     const n = saldo.trim() ? leerConSigno(saldo) : null
@@ -51,7 +53,10 @@ function SaldoInicial({ c, editable, onGuardar }: { c: DetalleCuenta; editable: 
   return (
     <section className={TARJETA}>
       <h2 className="text-[13px] font-bold text-[#3d2c24]">Saldo inicial</h2>
-      <p className="text-[11.5px] leading-snug text-[#7d6c64]">Lo que se le debía ese día, conciliado con el proveedor. Si es a favor nuestro, con un «-» adelante. Todo lo de antes de esa fecha ya está adentro del saldo.</p>
+      <p className="text-[11.5px] leading-snug text-[#7d6c64]">
+        Lo que se le debía ese día, conciliado con el proveedor. Si es a favor nuestro, con un «-» adelante. Todo lo de antes de esa fecha ya está adentro del saldo.
+        {c.saldoInicialFudo != null && ` Si lo dejás vacío se usa el de Fudo: ${pesos(c.saldoInicialFudo)}.`}
+      </p>
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1">
           <span className={LABEL}>Saldo</span>
@@ -215,14 +220,30 @@ export default function CuentaProveedorPage() {
       {data.fudoError && <p className="rounded-xl bg-[#fef2f2] px-3 py-2.5 text-[11.5px] font-semibold text-[#ea504c]">Fudo no respondió ({data.fudoError}): faltan sus pagos.</p>}
 
       <section className={TARJETA}>
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#a39e97]">{c.saldo > 0.009 ? 'Le debemos' : 'Saldo'}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#a39e97]">{s.titulo}</p>
         <p className={cn('font-display text-2xl font-bold tabular-nums', s.cls)}>{s.txt}</p>
         <div className="space-y-0.5 text-[12px] tabular-nums text-[#7d6c64]">
-          <p className="flex justify-between"><span>Saldo al {fechaCorta(c.saldoAl)}</span><span>{c.saldoInicial == null ? 'sin cargar' : pesos(c.saldoInicial)}</span></p>
-          <p className="flex justify-between"><span>+ Facturas y notas de débito</span><span>{pesos(c.debe)}</span></p>
-          <p className="flex justify-between"><span>− Pagos y notas de crédito</span><span>{pesos(c.haber)}</span></p>
+          <p className="flex justify-between gap-2">
+            <span>Saldo al {fechaCorta(c.saldoAl)} {c.saldoInicialOrigen === 'cargado' ? '(conciliado)' : c.saldoInicialOrigen === 'fudo' ? '(según Fudo, ver abajo)' : ''}</span>
+            <span>{c.saldoInicial == null ? 'sin cargar' : pesos(c.saldoInicial)}</span>
+          </p>
+          <p className="flex justify-between gap-2"><span>+ {c.fuenteCompras === 'fudo' ? 'Compras cargadas en Fudo' : 'Facturas y notas de débito de ARCA'}</span><span>{pesos(c.debe)}</span></p>
+          <p className="flex justify-between gap-2"><span>− Pagos y notas de crédito</span><span>{pesos(c.haber)}</span></p>
+          <p className="flex justify-between gap-2 border-t border-[#ebe6df] pt-0.5 font-bold text-[#3d2c24]"><span>= {c.saldo > 0.009 ? 'Le debemos' : c.saldo < -0.009 ? 'A favor nuestro' : 'Al día'}</span><span>{pesos(Math.abs(c.saldo))}</span></p>
         </div>
-        {c.saldoInicial == null && <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">Falta el saldo al {fechaCorta(c.saldoAl)}: hasta que se cargue, el saldo no es real.</p>}
+        {c.fuenteCompras === 'fudo' && (
+          Math.abs(c.saldo - c.sinPagarFudo.total) <= 1 ? (
+            <p className="rounded-xl bg-[#e8f5f1] px-3 py-2 text-[11.5px] text-[#006d5a]">Coincide con Fudo: {c.sinPagarFudo.cantidad} {c.sinPagarFudo.cantidad === 1 ? 'compra' : 'compras'} en cuenta corriente sin pagar por {pesos(c.sinPagarFudo.total)}.</p>
+          ) : (
+            <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">
+              Fudo dice que le debemos {pesos(c.sinPagarFudo.total)} (diferencia de {pesos(Math.abs(c.saldo - c.sinPagarFudo.total))}).
+              {c.saldoInicialOrigen === 'cargado' && c.saldoInicialFudo != null && Math.abs(c.saldoInicial! - c.saldoInicialFudo) > 1
+                ? ` El saldo al ${fechaCorta(c.saldoAl)} conciliado (${pesos(c.saldoInicial!)}) no es el de Fudo (${pesos(c.saldoInicialFudo)}).`
+                : ' Revisá los pagos cargados acá y los ajustes.'}
+            </p>
+          )
+        )}
+        {c.saldoInicialOrigen === 'falta' && <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">Falta el saldo al {fechaCorta(c.saldoAl)}: hasta que se cargue, el saldo no es real.</p>}
         {data.arcaHasta && <p className="text-[11px] text-[#a39e97]">Facturas de ARCA cargadas en IVA hasta el {fechaCorta(data.arcaHasta)}.</p>}
         {!c.enCuentaCorriente && editable && (
           <button type="button" className={BOTON} disabled={ocupado} onClick={() => void enviar({ accion: 'guardar', en_cuenta_corriente: true }, 'Agregado a cuentas corrientes')}>
@@ -231,7 +252,32 @@ export default function CuentaProveedorPage() {
         )}
       </section>
 
-      <SaldoInicial key={`${c.saldoInicial}:${c.saldoAl}`} c={c} editable={editable} onGuardar={(b) => enviar(b, 'Saldo guardado')} />
+      {c.pendientesAlCorte.length > 0 && (
+        <section className={TARJETA}>
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-[13px] font-bold text-[#3d2c24]">Saldo al {fechaCorta(c.saldoAl)} según Fudo</h2>
+            <span className="whitespace-nowrap text-[12.5px] font-bold tabular-nums text-[#3d2c24]">{pesos(c.saldoInicialFudo ?? 0)}</span>
+          </div>
+          <p className="text-[11.5px] leading-snug text-[#7d6c64]">Compras de Fudo hechas hasta el {fechaCorta(c.saldoAl)} que ese día seguían sin pagar.{c.saldoInicialOrigen === 'cargado' ? ' Como hay un saldo conciliado cargado, se usa ese; esto queda para comparar.' : ''}</p>
+          <ul className="space-y-1">
+            {c.pendientesAlCorte.map((g) => (
+              <li key={`${g.local}:${g.id}`} className="flex items-center gap-2 text-[12px]">
+                <span className="w-10 shrink-0 tabular-nums text-[#a39e97]">{fechaCorta(g.fecha)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[#3d2c24]">Fudo {NOMBRE_LOCAL[g.local]} #{g.id}{g.numero ? ` · ${g.numero}` : ''}</span>
+                  <span className="block text-[10.5px] text-[#a39e97]">
+                    {g.pagado > 0 ? `de ${pesos(g.total)}, ya pagado ${pesos(g.pagado)} · ` : ''}
+                    {g.pagadoDespues ? `pagado el ${fechaCorta(g.pagadoDespues)}` : 'sigue sin pagar'}
+                  </span>
+                </span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">{pesos(g.pendiente)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <SaldoInicial key={`${c.saldoInicialOrigen}:${c.saldoInicial}:${c.saldoAl}`} c={c} editable={editable} onGuardar={(b) => enviar(b, 'Saldo guardado')} />
 
       {editable && (cargando ? (
         <CargarMovimiento c={c} onCancelar={() => setCargando(false)} onListo={() => { setCargando(false); void mutate(); void mutateGlobal('/api/contable/cuentas') }} />
@@ -242,7 +288,7 @@ export default function CuentaProveedorPage() {
       <section className={TARJETA}>
         <h2 className="text-[13px] font-bold text-[#3d2c24]">Movimientos desde el {fechaCorta(c.saldoAl)}</h2>
         {c.movimientos.length === 0 ? (
-          <p className="text-[12px] text-[#7d6c64]">Todavía no hay facturas ni pagos después del saldo inicial.</p>
+          <p className="text-[12px] text-[#7d6c64]">Todavía no hay compras ni pagos después del saldo inicial.</p>
         ) : (
           <ul className="space-y-1.5">
             {[...c.movimientos].reverse().map((m) => (
@@ -277,13 +323,29 @@ export default function CuentaProveedorPage() {
         )}
       </section>
 
+      {c.arcaSinFudo.length > 0 && (
+        <section className={TARJETA}>
+          <h2 className="text-[13px] font-bold text-[#9a6418]">En ARCA pero no en Fudo</h2>
+          <p className="text-[11.5px] leading-snug text-[#7d6c64]">Facturas de este CUIT que no se encontraron cargadas en Fudo. No suman al saldo: si son reales, hay que cargarlas en Fudo.</p>
+          <ul className="space-y-1">
+            {c.arcaSinFudo.map((a, i) => (
+              <li key={i} className="flex items-center gap-2 text-[12px]">
+                <span className="w-10 shrink-0 tabular-nums text-[#a39e97]">{fechaCorta(a.fecha)}</span>
+                <span className="min-w-0 flex-1 truncate text-[#3d2c24]">{a.detalle}</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">{pesos(a.total)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {c.gastosSinPagar.length > 0 && (
         <section className={TARJETA}>
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="text-[13px] font-bold text-[#3d2c24]">Sin pagar en Fudo</h2>
             <span className="whitespace-nowrap text-[12.5px] font-bold tabular-nums text-[#3d2c24]">{pesos(c.sinPagarFudo.total)}</span>
           </div>
-          <p className="text-[11.5px] leading-snug text-[#7d6c64]">Lo que Fudo tiene en cuenta corriente sin pagar. Si todo está cargado igual en los dos lados, se parece al saldo.</p>
+          <p className="text-[11.5px] leading-snug text-[#7d6c64]">Lo que Fudo tiene en cuenta corriente sin pagar, factura por factura. Es contra lo que se compara el saldo.</p>
           <ul className="space-y-1">
             {c.gastosSinPagar.map((g) => (
               <li key={`${g.local}:${g.id}`} className="flex items-center gap-2 text-[12px]">
