@@ -2,3 +2,4 @@
 alter table public.club_planes add column if not exists descuento_llevar boolean not null default false;
 alter table public.club_planes add column if not exists descuento_efectivo boolean not null default false;
 notify pgrst, 'reload schema';
+alter table public.club_planes add column if not exists descuento_cuarto_efectivo boolean not null default false;
