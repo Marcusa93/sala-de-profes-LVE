@@ -19,7 +19,7 @@ export default function ComprasContablePage() {
       partes={[
         { titulo: 'Facturas de proveedores', descripcion: 'Las del mes, de Mis Comprobantes Recibidos de ARCA, cruzadas con los gastos de Fudo', icon: FileText, href: '/iva?tab=compras' },
         { titulo: 'Órdenes de pago', descripcion: 'Qué facturas se pagan, con qué medio (transferencia, cheque, e-cheq, efectivo) y el comprobante para el proveedor', icon: ReceiptText },
-        { titulo: 'Cuentas corrientes', descripcion: 'Lo que se le debe a cada proveedor: facturas de ARCA menos pagos de Fudo y los cargados acá', icon: HandCoins, href: '/contable/cuentas' },
+        { titulo: 'Cuentas corrientes', descripcion: 'Lo que se le debe a cada proveedor: compras cargadas en Fudo menos pagos, con el detalle de cada peso', icon: HandCoins, href: '/contable/cuentas' },
         { titulo: 'Libro IVA Compras', descripcion: 'Sale de las facturas recibidas. Está en Impositivo, con la declaración del mes', icon: Landmark, href: '/iva?tab=libro' },
       ]}
     />

@@ -139,6 +139,7 @@ const SOCIO_MORE: ExpandableNavItem = {
         { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
         { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
         { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
+        { label: 'Contabilidad', href: '/contable/contabilidad', icon: BookOpen, description: 'Plan de cuentas, saldos iniciales, libro diario y ajustes del contador', requiere: 'operaciones' },
       ],
     },
     {
@@ -221,6 +222,7 @@ const ENCARGADO_MORE: ExpandableNavItem = {
         { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
         { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
         { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
+        { label: 'Contabilidad', href: '/contable/contabilidad', icon: BookOpen, description: 'Plan de cuentas, saldos iniciales, libro diario y ajustes del contador', requiere: 'operaciones' },
       ],
     },
     {
