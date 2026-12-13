@@ -53,7 +53,10 @@ export function TopBar() {
     '/admin/fudo': 'Fudo',
     '/tienda': 'Tienda web',
     '/agenda': 'Agenda',
-    '/iva': 'IVA',
+    '/iva': 'Impositivo',
+    '/contable/ventas': 'Ventas y facturación',
+    '/contable/compras': 'Compras y proveedores',
+    '/contable/finanzas': 'Finanzas',
     '/contable/cuentas': 'Cuentas corrientes',
     '/contable/cheques': 'Cheques',
   }

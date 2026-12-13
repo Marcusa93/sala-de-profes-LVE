@@ -31,7 +31,8 @@ import {
   CalendarCheck,
   Landmark,
   HandCoins,
-  Banknote,
+  TrendingUp,
+  Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { AppRole } from '@/types/database'
@@ -134,9 +135,10 @@ const SOCIO_MORE: ExpandableNavItem = {
     {
       label: 'Contable',
       items: [
-        { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
-        { label: 'Cuentas corrientes', href: '/contable/cuentas', icon: HandCoins, description: 'Lo que se le debe a cada proveedor: facturas de ARCA y pagos de Fudo de los dos locales', requiere: 'operaciones' },
-        { label: 'Cheques', href: '/contable/cheques', icon: Banknote, description: 'Cheques y e-cheq entregados: cuánto sale del banco y cuándo', requiere: 'operaciones' },
+        { label: 'Ventas y facturación', href: '/contable/ventas', icon: TrendingUp, description: 'Lo vendido en Fudo, por medio de pago, contra lo facturado en ARCA', requiere: 'operaciones' },
+        { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
+        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
+        { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
       ],
     },
     {
@@ -215,9 +217,10 @@ const ENCARGADO_MORE: ExpandableNavItem = {
     {
       label: 'Contable',
       items: [
-        { label: 'IVA', href: '/iva', icon: Landmark, description: 'Libros de IVA de compras y ventas y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
-        { label: 'Cuentas corrientes', href: '/contable/cuentas', icon: HandCoins, description: 'Lo que se le debe a cada proveedor: facturas de ARCA y pagos de Fudo de los dos locales', requiere: 'operaciones' },
-        { label: 'Cheques', href: '/contable/cheques', icon: Banknote, description: 'Cheques y e-cheq entregados: cuánto sale del banco y cuándo', requiere: 'operaciones' },
+        { label: 'Ventas y facturación', href: '/contable/ventas', icon: TrendingUp, description: 'Lo vendido en Fudo, por medio de pago, contra lo facturado en ARCA', requiere: 'operaciones' },
+        { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
+        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
+        { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
       ],
     },
     {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Download, Landmark } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -18,6 +18,7 @@ import { TabFudo } from './_components/TabFudo'
 
 // ---------------------------------------------------------------------------
 // IVA — libros de compras y ventas y la DDJJ del mes (pedido de Marco, 09/12)
+// Es el sector Impositivo de Contable (13/12): los libros salen de ARCA.
 // ---------------------------------------------------------------------------
 // Una sola razón social para Santa Fe y la 24. Se suben los dos archivos de
 // Mis Comprobantes de ARCA del mes, se cargan a mano las notas de débito de
@@ -44,6 +45,11 @@ export default function IvaPage() {
   const [mesActual] = useState(mesDeHoy)
   const [periodo, setPeriodo] = useState(() => periodoAnterior(mesActual))
   const [tab, setTab] = useState<Tab>('libro')
+  // Desde Contable se llega con ?tab=compras o ?tab=libro
+  useEffect(() => {
+    const pedido = new URLSearchParams(window.location.search).get('tab')
+    if (pedido && TABS.some((t) => t.v === pedido)) setTab(pedido as Tab)
+  }, [])
   const { data: lista, mutate: mutateLista } = useSWR<ListaIva>('/api/iva', fetcherIva)
   const { data, error, isLoading, mutate } = useSWR<Respuesta>(`/api/iva/${periodo}`, fetcherIva, { revalidateOnFocus: false })
 
@@ -58,8 +64,8 @@ export default function IvaPage() {
         <Landmark className="size-4 text-[#006d5a]" strokeWidth={1.75} />
       </div>
       <div className="min-w-0 flex-1">
-        <h1 className="font-display text-xl font-bold tracking-tight text-[#3d2c24]">IVA</h1>
-        <p className="text-[12px] text-[#7d6c64]">{RAZON_SOCIAL} · Santa Fe y la 24</p>
+        <h1 className="font-display text-xl font-bold tracking-tight text-[#3d2c24]">Impositivo · IVA</h1>
+        <p className="text-[12px] text-[#7d6c64]">Libros IVA Ventas y Compras y la declaración · {RAZON_SOCIAL}</p>
       </div>
     </div>
   )
