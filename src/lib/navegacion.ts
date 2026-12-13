@@ -149,15 +149,26 @@ const SOCIO_MORE: ExpandableNavItem = {
       ],
     },
     {
-      label: 'Operación',
+      label: 'Ventas y clientes',
       items: [
         { label: 'Ventas', href: '/ventas', icon: BarChart3, description: 'Facturación y tickets sincronizados desde Fudo' },
         { label: 'Tienda web', href: '/tienda', icon: ShoppingBag, description: 'Ventas de la web: cobrar, enviar y entregar' },
         { label: 'Egresados', href: '/egresados', icon: Award, description: 'Abanderados: escanear la libreta, padrón y contenido' },
         { label: 'Reportes', href: '/admin/reportes', icon: BookOpen, description: 'Food cost, márgenes y ventas por período' },
+      ],
+    },
+    {
+      label: 'Salón',
+      items: [
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Baño, tolva y descartables: asignar, foto y registro' },
         { label: 'Descartables', href: '/stock/descartables', icon: Package, description: 'Vasos y tapas que se descuentan solos al vender para llevar' },
         { label: 'Salón', href: '/salon', icon: Armchair, description: 'Tareas y control del servicio' },
+        { label: 'Vajilla', href: '/vajilla', icon: Wine, description: 'Control de roturas, faltantes y reposición' },
+      ],
+    },
+    {
+      label: 'Cocina',
+      items: [
         { label: 'Producción', href: '/cocina/produccion', icon: Hammer, description: 'Órdenes y plan de producción' },
         { label: 'Qué producir', href: '/cocina/a-producir', icon: Hammer, description: 'Lo que falta para el mínimo en Santa Fe y en la 24' },
         { label: 'Parte de cierre', href: '/cocina/parte', icon: ClipboardList, description: 'Lo que se produjo en la noche: kilos, porciones, desperdicio y rendimiento' },
@@ -166,7 +177,6 @@ const SOCIO_MORE: ExpandableNavItem = {
         { label: 'Horneado', href: '/cocina/horneado', icon: Croissant, description: 'Medialunas, bollitos y tortillas: cuántas hornear y qué sobró' },
         { label: 'Lista y mínimos', href: '/cocina/lista', icon: ClipboardList, description: 'Qué se produce y cuánto tiene que haber en cada local' },
         { label: 'Recetario de platos', href: '/recetario', icon: BookOpen, description: 'Qué lleva cada plato: costo, compras y armado' },
-        { label: 'Vajilla', href: '/vajilla', icon: Wine, description: 'Control de roturas, faltantes y reposición' },
       ],
     },
     {
@@ -220,14 +230,25 @@ const ENCARGADO_MORE: ExpandableNavItem = {
       ],
     },
     {
-      label: 'Operación',
+      label: 'Ventas y clientes',
       items: [
         { label: 'Tienda web', href: '/tienda', icon: ShoppingBag, description: 'Ventas de la web: cobrar, enviar y entregar' },
         { label: 'Egresados', href: '/egresados', icon: Award, description: 'Abanderados: escanear la libreta, padrón y contenido' },
         { label: 'Reportes', href: '/admin/reportes', icon: BookOpen, description: 'Food cost, márgenes y ventas por período' },
+      ],
+    },
+    {
+      label: 'Salón',
+      items: [
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Baño, tolva y descartables: asignar, foto y registro' },
         { label: 'Descartables', href: '/stock/descartables', icon: Package, description: 'Vasos y tapas que se descuentan solos al vender para llevar' },
         { label: 'Salón', href: '/salon', icon: Armchair, description: 'Servicio y tareas del salón' },
+        { label: 'Vajilla', href: '/vajilla', icon: Wine, description: 'Faltantes, roturas y reposición' },
+      ],
+    },
+    {
+      label: 'Cocina',
+      items: [
         { label: 'Producción', href: '/cocina/produccion', icon: Hammer, description: 'Órdenes y plan de producción' },
         { label: 'Qué producir', href: '/cocina/a-producir', icon: Hammer, description: 'Lo que falta para el mínimo en Santa Fe y en la 24' },
         { label: 'Parte de cierre', href: '/cocina/parte', icon: ClipboardList, description: 'Lo que se produjo en la noche: kilos, porciones, desperdicio y rendimiento' },
@@ -236,7 +257,6 @@ const ENCARGADO_MORE: ExpandableNavItem = {
         { label: 'Horneado', href: '/cocina/horneado', icon: Croissant, description: 'Medialunas, bollitos y tortillas: cuántas hornear y qué sobró' },
         { label: 'Lista y mínimos', href: '/cocina/lista', icon: ClipboardList, description: 'Qué se produce y cuánto tiene que haber en cada local' },
         { label: 'Recetario de platos', href: '/recetario', icon: BookOpen, description: 'Qué lleva cada plato: costo, compras y armado' },
-        { label: 'Vajilla', href: '/vajilla', icon: Wine, description: 'Faltantes, roturas y reposición' },
       ],
     },
     {
