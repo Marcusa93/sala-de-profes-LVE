@@ -69,9 +69,14 @@ export async function GET(request: NextRequest) {
     const canal: VentasCanal | undefined =
       canalParam === 'local' || canalParam === 'takeaway' || canalParam === 'pedidosya' ? canalParam : undefined
     const categorias = (params.get('categorias') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    // Sin el filter(Boolean), un parámetro vacío daba [''] → Number('') = 0 y
+    // filtraba solo los domingos (del 11/9 al 14/12/2026: Comparar sin días
+    // elegidos y el modo Día de fechas pasadas contaban solo domingos).
     const dows = (params.get('dows') ?? '')
       .split(',')
-      .map((s) => Number(s.trim()))
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map(Number)
       .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
     const horaDesdeRaw = Number(params.get('horaDesde'))
     const horaHastaRaw = Number(params.get('horaHasta'))
