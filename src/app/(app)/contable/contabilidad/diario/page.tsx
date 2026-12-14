@@ -10,7 +10,8 @@ import {
   type Asiento, type DiarioRespuesta, type NoDisponible, type PlanRespuesta,
 } from '@/lib/contable/plan'
 import { BOTON, BOTON_SUAVE, INPUT, LABEL, TARJETA, enviarIva, fetcherIva, leerPlata, pesos } from '../../../iva/_components/formato'
-import { Encabezado, Estado, SELECT, etiquetaCuenta } from '../_components/comun'
+import { explicarAsiento } from '@/lib/contable/automatico'
+import { Ayuda, Encabezado, Estado, SELECT, etiquetaCuenta } from '../_components/comun'
 
 // ---------------------------------------------------------------------------
 // Contabilidad · Libro diario y ajustes del contador
@@ -109,6 +110,8 @@ function FormAjuste({ plan, alTerminar }: { plan: PlanRespuesta; alTerminar: (ok
 function TarjetaAsiento({ a, centros, puedeBorrar, alBorrar }: { a: Asiento; centros: Map<string, string>; puedeBorrar: boolean; alBorrar: () => void }) {
   const t = totales(a.lineas)
   const manual = a.origen === 'ajuste_contador' || a.origen === 'apertura'
+  const [porQue, setPorQue] = useState(false)
+  const explicacion = porQue ? explicarAsiento(a) : null
   async function borrar() {
     if (!confirm(`¿Borrar el asiento N° ${a.numero}?`)) return
     const r = await enviarIva<{ ok: true }>('/api/contable/asientos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'borrar', id: a.id }) })
@@ -147,6 +150,14 @@ function TarjetaAsiento({ a, centros, puedeBorrar, alBorrar }: { a: Asiento; cen
           </tr>
         </tbody>
       </table>
+      <button onClick={() => setPorQue(!porQue)} className="text-[11.5px] font-semibold text-[#006d5a]">{porQue ? 'Ocultar explicación' : '¿Por qué este asiento?'}</button>
+      {explicacion && (
+        <div className="space-y-1 rounded-xl bg-[#f0f7f5] px-3 py-2 text-[11.5px] leading-snug text-[#2f4f47]">
+          <p>{explicacion.resumen}</p>
+          <ul className="list-disc space-y-0.5 pl-4">{explicacion.renglones.map((x, i) => <li key={i}>{x}</li>)}</ul>
+          <p className="text-[#7d6c64]">Debe = adónde fue la plata o qué se usó. Haber = de dónde salió. Siempre suman lo mismo.</p>
+        </div>
+      )}
       {puedeBorrar && manual && <button onClick={borrar} className="text-[11.5px] font-semibold text-[#ea504c]">Borrar asiento</button>}
     </li>
   )
@@ -172,6 +183,7 @@ export default function DiarioPage() {
   return (
     <div className="mx-auto max-w-lg space-y-4 pb-32">
       {encabezado}
+      <Ayuda leccion="leer-diario" />
 
       {d.sinImputar.length > 0 && (
         <section className="space-y-1.5 rounded-2xl bg-[#fdf3e3] p-3.5">
@@ -181,6 +193,7 @@ export default function DiarioPage() {
               <li key={s.id} className="text-[11.5px] leading-snug text-[#9a6418]">{fechaCorta(s.fecha)} · {ORIGENES[s.origen] ?? s.origen} · {s.motivo}</li>
             ))}
           </ul>
+          <a href="/contable/contabilidad/automatico?tab=ensenar" className="block text-[12px] font-bold text-[#9a6418] underline">Enseñarle al sistema a qué cuenta va →</a>
         </section>
       )}
 
@@ -194,7 +207,7 @@ export default function DiarioPage() {
       <section className={TARJETA}>
         <p className="text-[12px] text-[#3d2c24]"><b>{d.asientos.length}</b> asientos en el mes · Debe {pesos(t.debe)} · Haber {pesos(t.haber)}</p>
         {mes < p.config.fecha_arranque.slice(0, 7) && <p className="text-[11.5px] text-[#7d6c64]">La contabilidad arranca el {fechaCorta(p.config.fecha_arranque)}.</p>}
-        {!d.asientos.length && <p className="text-[11.5px] leading-snug text-[#7d6c64]">Sin asientos. Los automáticos aparecen a medida que se conectan Ventas, Compras y Finanzas (etapas 2 a 5).</p>}
+        {!d.asientos.length && <p className="text-[11.5px] leading-snug text-[#7d6c64]">Sin asientos en este mes. Los automáticos se generan cada noche; para un mes anterior, se generan desde «Automático».</p>}
       </section>
 
       <ul className="space-y-2">

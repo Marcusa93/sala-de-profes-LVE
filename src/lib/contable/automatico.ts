@@ -1,0 +1,457 @@
+import type { Asiento } from './plan'
+
+// ---------------------------------------------------------------------------
+// Contabilidad automática — tipos y textos (sirve en el navegador)
+// ---------------------------------------------------------------------------
+// Lo que corre solo (asientos de cada noche, control, vencimientos, cierre) y
+// lo que aprende (reglas de medios de pago, categorías de Fudo, CUIT y
+// conceptos del banco). Acá también están las lecciones y la explicación en
+// palabras de cada asiento: la usan Joaquín y el contador para aprender.
+// ---------------------------------------------------------------------------
+
+/** «Tarj. Crédito» → «tarj. credito»: así se guardan las claves de las reglas */
+export const normalizar = (s: string) =>
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+export type TipoRegla = 'medio_pago' | 'categoria_gasto' | 'cuit_proveedor' | 'concepto_banco'
+
+export const TIPOS_REGLA: Record<TipoRegla, { titulo: string; ayuda: string }> = {
+  medio_pago: { titulo: 'Medios de pago', ayuda: 'Con qué se cobró o se pagó en Fudo y a qué cuenta va (caja, tarjetas, banco). Se separa por local.' },
+  categoria_gasto: { titulo: 'Categorías de gasto', ayuda: 'La categoría de cada gasto de Fudo y a qué cuenta va (mercadería, luz, alquiler…).' },
+  cuit_proveedor: { titulo: 'Proveedores (CUIT)', ayuda: 'Para las facturas de ARCA que no están en Fudo: a qué cuenta va cada proveedor.' },
+  concepto_banco: { titulo: 'Conceptos del banco', ayuda: 'Palabras del extracto («COMISION», «IMP. LEY 25413») y a qué cuenta van.' },
+}
+
+export type OrigenRegla = 'manual' | 'aprendido' | 'sugerido'
+export const ORIGEN_REGLA: Record<OrigenRegla, string> = { manual: 'La cargó una persona', aprendido: 'Aprendida', sugerido: 'Sugerida al arrancar' }
+
+export type Regla = {
+  tipo: TipoRegla
+  clave: string
+  cuenta_id: string | null
+  centro_costo: string | null
+  ignorar: boolean
+  origen: OrigenRegla
+  veces: number
+  nota: string | null
+  updated_at: string
+}
+
+/** Algo que apareció y no tiene regla: lo enseña una persona (o lo sugiere la IA) */
+export type FaltaRegla = {
+  tipo: TipoRegla
+  clave: string
+  /** Cómo se ve en Fudo o en el banco */
+  texto: string
+  local: string | null
+  veces: number
+  importe: number
+  sugerencia?: Sugerencia | null
+}
+
+export type Sugerencia = { cuenta_id: string | null; ignorar?: boolean; motivo: string; confianza: 'alta' | 'media' | 'baja' }
+
+export type ResumenGeneracion = {
+  periodo: string
+  grabados: number
+  sinCambios: number
+  borrados: number
+  sinImputar: number
+  saltados: string[]
+  errores: string[]
+  faltan: FaltaRegla[]
+}
+
+export type NivelHallazgo = 'alerta' | 'atencion' | 'info'
+
+export type Hallazgo = {
+  id: string
+  nivel: NivelHallazgo
+  titulo: string
+  detalle: string
+  /** Dónde se resuelve */
+  href?: string
+  /** La lección que explica cómo */
+  leccion?: string
+}
+
+export type Corrida = { id: number; tipo: string; periodo: string | null; resultado: Record<string, unknown>; created_at: string; hecho_por: string | null }
+
+export type EstadoAutomatico = {
+  disponible: true
+  reglas: Regla[]
+  faltan: FaltaRegla[]
+  ultimaGeneracion: Corrida | null
+  ultimoControl: (Corrida & { hallazgos: Hallazgo[] }) | null
+  sinImputar: number
+  esContador: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Bancos
+// ---------------------------------------------------------------------------
+
+export const BANCOS = { banco_bbva: 'BBVA', banco_macro: 'Macro', banco_icbc: 'ICBC', mercado_pago: 'Mercado Pago' } as const
+export type BancoClave = keyof typeof BANCOS
+
+export type EstadoLinea = 'pendiente' | 'conciliada' | 'asentada' | 'ignorada'
+export const ESTADO_LINEA: Record<EstadoLinea, string> = { pendiente: 'Para revisar', conciliada: 'Ya estaba asentada', asentada: 'Asentada ahora', ignorada: 'Ignorada' }
+
+export type PropuestaLinea = {
+  cuenta_id: string | null
+  centro_costo: string
+  motivo: string
+  fuente: 'regla' | 'ia' | 'coincide'
+  confianza: 'alta' | 'media' | 'baja'
+  /** Si coincide con un asiento ya grabado (un pago, un depósito) */
+  asiento_id?: string | null
+  asiento_texto?: string | null
+}
+
+export type LineaExtracto = {
+  id: number
+  n: number
+  fecha: string
+  concepto: string
+  importe: number
+  saldo: number | null
+  estado: EstadoLinea
+  asiento_id: string | null
+  propuesta: PropuestaLinea | null
+}
+
+export type Extracto = { id: string; banco: BancoClave; archivo: string; desde: string | null; hasta: string | null; created_at: string; pendientes: number; total: number }
+
+export type ExtractosRespuesta = { disponible: true; extractos: Extracto[]; lineas: LineaExtracto[] | null; extracto: Extracto | null }
+
+// ---------------------------------------------------------------------------
+// Vencimientos y cierre
+// ---------------------------------------------------------------------------
+
+export type TipoVencimiento = 'impuesto' | 'prestamo' | 'servicio' | 'sueldos' | 'otro'
+export const TIPOS_VENCIMIENTO: Record<TipoVencimiento, string> = { impuesto: 'Impuesto', prestamo: 'Préstamo', servicio: 'Servicio', sueldos: 'Sueldos y cargas', otro: 'Otro' }
+
+export type Vencimiento = {
+  id: string
+  titulo: string
+  tipo: TipoVencimiento
+  fecha: string | null
+  dia_mes: number | null
+  monto: number | null
+  aviso_dias: number
+  hecho_hasta: string | null
+  nota: string | null
+  activo: boolean
+}
+
+/** Un vencimiento con su próxima fecha (incluye cheques diferidos, que salen solos) */
+export type ProximoVencimiento = {
+  id: string
+  titulo: string
+  tipo: TipoVencimiento | 'cheque'
+  fecha: string
+  monto: number | null
+  dias: number
+  editable: boolean
+}
+
+/** Vencimientos que se proponen al arrancar (la fecha exacta la confirma el contador) */
+export const VENCIMIENTOS_SUGERIDOS: { titulo: string; tipo: TipoVencimiento; dia_mes: number; nota: string | null }[] = [
+  { titulo: 'IVA — declaración y pago', tipo: 'impuesto', dia_mes: 18, nota: 'El día depende de la terminación del CUIT: confirmar con el contador' },
+  { titulo: 'Ingresos Brutos Tucumán', tipo: 'impuesto', dia_mes: 15, nota: 'Confirmar el día con el contador' },
+  { titulo: 'F.931 — cargas sociales', tipo: 'sueldos', dia_mes: 10, nota: 'Confirmar el día con el contador' },
+  { titulo: 'Sueldos', tipo: 'sueldos', dia_mes: 4, nota: 'Cuarto día hábil' },
+  { titulo: 'Alquiler', tipo: 'servicio', dia_mes: 10, nota: null },
+]
+
+export type PasoCierre = { id: string; titulo: string; ok: boolean; detalle: string; href?: string; leccion?: string; obligatorio: boolean }
+
+export type CierreRespuesta = {
+  disponible: true
+  periodo: string
+  cerrado: { por: string | null; at: string; nota: string | null } | null
+  pasos: PasoCierre[]
+  puedeCerrar: boolean
+  esContador: boolean
+  esSocio: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Reportes
+// ---------------------------------------------------------------------------
+
+export type FilaResultado = { codigo: string; nombre: string; porCentro: Record<string, number>; total: number }
+
+export type EstadoResultados = {
+  desde: string
+  hasta: string
+  centros: { id: string; nombre: string }[]
+  ingresos: FilaResultado[]
+  costos: FilaResultado[]
+  gastos: FilaResultado[]
+  totalIngresos: Record<string, number>
+  totalCostos: Record<string, number>
+  totalGastos: Record<string, number>
+  resultado: Record<string, number>
+}
+
+export type InformeRespuesta = {
+  disponible: true
+  periodo: string
+  informe: { texto: string; created_at: string; modelo: string | null } | null
+  resultados: EstadoResultados
+  anterior: EstadoResultados
+  esSocio: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Explicar un asiento en palabras
+// ---------------------------------------------------------------------------
+
+/** Qué hace un renglón según el tipo de cuenta (por el primer número del código) */
+function queHace(codigo: string, lado: 'debe' | 'haber'): string {
+  const rubro = codigo.split('.')[0]
+  const debe = lado === 'debe'
+  switch (rubro) {
+    case '1': return debe ? 'entra o aumenta' : 'sale o disminuye'
+    case '2': return debe ? 'se paga o baja la deuda' : 'queda debiendo (sube la deuda)'
+    case '3': return debe ? 'baja el patrimonio' : 'sube el patrimonio'
+    case '4': return debe ? 'baja el ingreso' : 'se gana (ingreso)'
+    case '5':
+    case '6': return debe ? 'se gasta (costo del período)' : 'se corrige un gasto'
+    default: return debe ? 'debe' : 'haber'
+  }
+}
+
+const ORIGEN_EN_PALABRAS: Record<string, string> = {
+  venta_dia: 'Son las ventas cerradas de un día en Fudo, separadas por medio de pago. Lo cobrado entra a la caja, a tarjetas a cobrar o a PedidosYa a cobrar, y del otro lado se registra la venta. El IVA de lo facturado se separa una vez por mes.',
+  factura_gasto: 'Es un gasto cargado en Fudo. Del lado del debe va lo que se compró (mercadería o un gasto, según la categoría); del lado del haber, lo que se le debe al proveedor. Si la factura está en ARCA con IVA, el IVA va aparte como crédito fiscal.',
+  pago_gasto: 'Es el pago de un gasto de Fudo: baja la deuda con el proveedor y sale la plata de la caja o del banco con que se pagó.',
+  pago_proveedor: 'Es un pago cargado en Cuentas corrientes (transferencia o cheque): baja la deuda con el proveedor. Si es un cheque diferido, la plata sale del banco recién cuando se debita.',
+  debito_cheque: 'Se debitó un cheque emitido: deja de deberse el cheque y sale la plata del banco.',
+  iva_ventas: 'Una vez por mes se separa el IVA de las ventas facturadas en ARCA: baja la venta (que se había registrado con IVA incluido) y sube la deuda de IVA.',
+  compra_arca: 'Es una factura que está en ARCA y no en Fudo. Se asienta con la cuenta que se aprendió para ese proveedor.',
+  extracto: 'Es un movimiento del extracto del banco que no estaba asentado: lo confirmó una persona.',
+  apertura: 'Son los saldos de todas las cuentas el día antes de empezar: el punto de partida.',
+  ajuste_contador: 'Es un ajuste que cargó el contador a mano (amortizaciones, provisiones, correcciones).',
+}
+
+export function explicarAsiento(a: Pick<Asiento, 'origen' | 'lineas'>): { resumen: string; renglones: string[] } {
+  const resumen = ORIGEN_EN_PALABRAS[a.origen] ?? 'Asiento generado por el sistema.'
+  const renglones = a.lineas.map((l) => {
+    const lado = l.debe > 0 ? 'debe' : 'haber'
+    const importe = (l.debe || l.haber).toLocaleString('es-AR', { maximumFractionDigits: 0 })
+    return `${lado === 'debe' ? 'Debe' : 'Haber'} ${l.nombre} $ ${importe}: ${queHace(l.codigo, lado)}${l.detalle ? ` (${l.detalle})` : ''}.`
+  })
+  return { resumen, renglones }
+}
+
+// ---------------------------------------------------------------------------
+// Lecciones
+// ---------------------------------------------------------------------------
+// Cortas, en palabras simples y con un paso práctico en la app. Cada pantalla
+// enlaza la suya en «¿Cómo se usa?». El progreso se guarda por persona.
+// ---------------------------------------------------------------------------
+
+export type Leccion = {
+  id: string
+  titulo: string
+  minutos: number
+  /** Para quién es sobre todo */
+  para: 'todos' | 'operaciones' | 'contador'
+  parrafos: string[]
+  /** Ejemplo con números */
+  ejemplo?: { titulo: string; renglones: { cuenta: string; debe?: number; haber?: number }[]; nota: string }
+  practica?: { texto: string; href: string }
+}
+
+export const LECCIONES: Leccion[] = [
+  {
+    id: 'como-funciona',
+    titulo: 'Cómo funciona la contabilidad automática',
+    minutos: 3,
+    para: 'todos',
+    parrafos: [
+      'Cada noche, después de que se sincroniza Fudo, el sistema lee las ventas, los gastos y los pagos del día y arma los asientos solo. Nadie carga asientos a mano, salvo los saldos iniciales y los ajustes del contador.',
+      'Para saber a qué cuenta va cada cosa usa reglas: «Efectivo de Santa Fe va a Caja Santa Fe», «la categoría Verdulería va a Mercadería de cocina». Cuando aparece algo sin regla, no inventa: lo deja en «Sin imputar» y pide que una persona le enseñe.',
+      'Después corre un control: busca días sin ventas asentadas, cheques vencidos, extractos sin revisar y otras cosas raras, y avisa.',
+      'El trabajo de las personas es revisar, enseñar y cerrar el mes. Cuanto más se le enseña, menos queda para revisar.',
+    ],
+    practica: { texto: 'Mirá qué hizo anoche el sistema', href: '/contable/contabilidad/automatico' },
+  },
+  {
+    id: 'debe-haber',
+    titulo: 'Debe y haber en dos minutos',
+    minutos: 2,
+    para: 'operaciones',
+    parrafos: [
+      'Cada asiento cuenta una misma operación desde dos lados, y los dos lados suman lo mismo. El debe dice adónde fue la plata (o qué se usó); el haber, de dónde salió.',
+      'Para las cuentas de lo que tenemos (caja, bancos, mercadería), el debe suma y el haber resta. Para las deudas y las ventas es al revés: el haber suma.',
+      'Un truco: si entra plata a la caja, la caja va al debe. Si le quedamos debiendo a un proveedor, la deuda va al haber.',
+    ],
+    ejemplo: {
+      titulo: 'Se vendieron $ 100.000 en efectivo en Santa Fe',
+      renglones: [{ cuenta: 'Caja Santa Fe', debe: 100000 }, { cuenta: 'Ventas salón', haber: 100000 }],
+      nota: 'Entra plata a la caja (debe) porque se vendió (haber). Debe = haber = $ 100.000.',
+    },
+    practica: { texto: 'Abrí un asiento del diario y tocá «¿Por qué?»', href: '/contable/contabilidad/diario' },
+  },
+  {
+    id: 'sin-imputar',
+    titulo: 'Qué es «Sin imputar» y cómo se resuelve',
+    minutos: 3,
+    para: 'operaciones',
+    parrafos: [
+      '«Sin imputar» es lo que el sistema no supo a qué cuenta mandar. No es un error: es una pregunta. Por ejemplo, apareció el medio de pago «Transferencias» y no sabe a qué banco entra.',
+      'Se resuelve en «Automático › Enseñar»: elegís la cuenta una vez y queda la regla. Esa misma noche (o al tocar «Generar el mes»), todo lo que estaba esperando se asienta solo.',
+      'Si algo no tiene que ir a la contabilidad (por ejemplo, el consumo del personal, que no es una venta), se marca «Ignorar».',
+      'El botón «Sugerir con IA» propone una cuenta para cada cosa sin regla. Es una sugerencia: la acepta o la cambia una persona.',
+    ],
+    practica: { texto: 'Ir a enseñar las reglas que faltan', href: '/contable/contabilidad/automatico?tab=ensenar' },
+  },
+  {
+    id: 'ensenar',
+    titulo: 'Cómo aprende el sistema',
+    minutos: 3,
+    para: 'todos',
+    parrafos: [
+      'Hay cuatro tipos de reglas: medios de pago (Fudo), categorías de gasto (Fudo), proveedores por CUIT (facturas de ARCA que no están en Fudo) y conceptos del banco (lo que dice el extracto).',
+      'Cada regla dice de dónde salió: «Sugerida al arrancar» (la propuso el sistema con el plan de cuentas), «Aprendida» (salió de una confirmación tuya en Bancos o en el clasificador) o «La cargó una persona». También muestra cuántas veces se usó.',
+      'Cambiar una regla no cambia el pasado al instante: al regenerar el mes, los asientos se rehacen con la regla nueva. Los meses cerrados no se tocan.',
+      'Conviene revisar las «Sugeridas» con el contador la primera semana: son la base de todo lo demás.',
+    ],
+    practica: { texto: 'Ver las reglas', href: '/contable/contabilidad/automatico?tab=ensenar' },
+  },
+  {
+    id: 'leer-diario',
+    titulo: 'Cómo leer el libro diario',
+    minutos: 2,
+    para: 'operaciones',
+    parrafos: [
+      'El diario lista todos los asientos del mes en orden. Cada uno dice de dónde salió (ventas del día, gasto de Fudo, extracto, ajuste del contador), el comprobante y quién lo cargó.',
+      'En cada asiento, «¿Por qué?» lo explica en palabras: qué entra, qué sale y por qué.',
+      'Los automáticos no se borran a mano: si están mal, se corrige el origen (el gasto en Fudo o la regla) y se regenera.',
+    ],
+    practica: { texto: 'Ir al diario', href: '/contable/contabilidad/diario' },
+  },
+  {
+    id: 'bancos',
+    titulo: 'Conciliar el banco paso a paso',
+    minutos: 4,
+    para: 'operaciones',
+    parrafos: [
+      'Conciliar es comprobar que lo que dice el banco coincide con lo que tenemos asentado. Se hace una vez por mes con cada banco.',
+      '1. Bajá el extracto del home banking (PDF o Excel) y subilo en «Bancos». El sistema lee cada renglón.',
+      '2. Lo que ya estaba asentado (un pago a proveedor, un cheque debitado) se marca «Ya estaba asentada» solo, buscando el mismo importe en fechas cercanas.',
+      '3. Lo demás (comisiones, impuesto al cheque, liquidaciones de tarjetas) viene con una propuesta. Revisás y confirmás. Con «Recordar» queda la regla para el mes que viene.',
+      'Cuando no queda nada «Para revisar», el banco está conciliado.',
+    ],
+    practica: { texto: 'Subir un extracto', href: '/contable/contabilidad/bancos' },
+  },
+  {
+    id: 'facturas',
+    titulo: 'Cargar una factura con una foto',
+    minutos: 2,
+    para: 'operaciones',
+    parrafos: [
+      'Para las facturas que no están en ARCA todavía o que llegaron en papel: sacás una foto o subís el PDF y el sistema lee el CUIT, el número, el neto, el IVA y el total.',
+      'Siempre revisá lo leído antes de guardar, sobre todo el total y el IVA. Se guarda en el libro de IVA compras y entra al cruce con Fudo.',
+    ],
+    practica: { texto: 'Leer una factura', href: '/contable/contabilidad/facturas' },
+  },
+  {
+    id: 'vencimientos',
+    titulo: 'Vencimientos y avisos',
+    minutos: 2,
+    para: 'operaciones',
+    parrafos: [
+      'En «Vencimientos» están los impuestos, préstamos y servicios con su día. Los cheques diferidos aparecen solos con su fecha de cobro.',
+      'Unos días antes llega un aviso al celular. Cuando se paga, se marca «Hecho» y pasa al mes siguiente.',
+    ],
+    practica: { texto: 'Ver los vencimientos', href: '/contable/contabilidad/vencimientos' },
+  },
+  {
+    id: 'cierre',
+    titulo: 'Cerrar el mes',
+    minutos: 3,
+    para: 'todos',
+    parrafos: [
+      'Cerrar el mes es decir «esto ya está revisado y se le entregó al contador». Desde ese momento nadie puede grabar ni borrar asientos de ese mes, ni siquiera el sistema.',
+      'La lista de cierre muestra lo que falta: días sin ventas, cosas sin imputar, bancos sin conciliar, el cruce con ARCA y el IVA del mes. Con todo en verde se habilita «Cerrar».',
+      'Si hay que corregir algo de un mes cerrado, un socio lo reabre, se corrige y se vuelve a cerrar. Queda registrado.',
+    ],
+    practica: { texto: 'Ver el cierre de este mes', href: '/contable/contabilidad/cierre' },
+  },
+  {
+    id: 'iva-ventas',
+    titulo: 'Por qué el IVA de ventas va una vez por mes',
+    minutos: 2,
+    para: 'contador',
+    parrafos: [
+      'Fudo no dice qué ventas se facturaron. Por eso las ventas de cada día se asientan con IVA incluido, y una vez por mes, con los comprobantes emitidos de ARCA, se separa el IVA débito de lo facturado.',
+      'Lo vendido sin comprobante queda en ventas sin IVA. El criterio para esas ventas lo define el contador: si hace falta, se corrige con un ajuste.',
+    ],
+  },
+  {
+    id: 'centros',
+    titulo: 'Centros de costo',
+    minutos: 2,
+    para: 'todos',
+    parrafos: [
+      'Cada renglón de un asiento lleva un centro de costo: Santa Fe, La 24, Producción o Administración. Así el estado de resultados sale por sucursal.',
+      'Las ventas y los gastos de Fudo toman el local de donde vienen. Lo del banco y los impuestos va a Administración salvo que se diga otra cosa.',
+    ],
+  },
+  {
+    id: 'preguntar',
+    titulo: 'Preguntarle al contable virtual',
+    minutos: 2,
+    para: 'todos',
+    parrafos: [
+      'En «Preguntale al contable» podés escribir como le hablarías a una persona: «¿cuánto gastamos en verdulería este mes?», «¿qué es el IVA crédito fiscal?», «explicame el asiento 120».',
+      'Responde solo con los números de la contabilidad. Si un dato no está, lo dice: no inventa. Para las decisiones fiscales, la palabra final es del contador.',
+      'Marcá si la respuesta te sirvió: con eso se mejoran las respuestas.',
+    ],
+    practica: { texto: 'Hacer una pregunta', href: '/contable/contabilidad/preguntar' },
+  },
+  {
+    id: 'informe',
+    titulo: 'Leer el informe del mes',
+    minutos: 3,
+    para: 'todos',
+    parrafos: [
+      'El día 5 se arma solo el informe del mes anterior: ventas, costo de la mercadería, gastos y resultado de cada sucursal, comparados con el mes anterior.',
+      'El resultado es lo que queda de las ventas después de pagar todo. Si la mercadería todavía no se contó (CMV), el resultado sale más alto de lo real: el informe lo avisa.',
+    ],
+    practica: { texto: 'Ver el informe', href: '/contable/contabilidad/informe' },
+  },
+  {
+    id: 'para-el-contador',
+    titulo: 'Guía para el contador',
+    minutos: 4,
+    para: 'contador',
+    parrafos: [
+      'Los asientos automáticos salen de Fudo (ventas, gastos y sus pagos), de Cuentas corrientes (pagos y cheques), de ARCA (IVA de ventas, facturas que no están en Fudo) y de los extractos conciliados.',
+      'La mercadería se compra contra Bienes de cambio. El CMV y el consumo del personal se asientan en el cierre, con el conteo de stock, como ajuste.',
+      'Para revisar: las reglas «Sugeridas» en Automático, el informe mensual, la lista de cierre y «Sin imputar». Los ajustes (amortizaciones, provisiones, Ganancias) se cargan en el diario y quedan marcados «Ajuste contador».',
+      'Pendientes de definir: el criterio para ventas sin comprobante, el régimen de IIBB y la fecha de arranque (propuesta: 01/06/2026).',
+    ],
+    practica: { texto: 'Revisar las reglas sugeridas', href: '/contable/contabilidad/automatico?tab=ensenar' },
+  },
+]
+
+export const LECCION = Object.fromEntries(LECCIONES.map((l) => [l.id, l])) as Record<string, Leccion>
+
+export type AprenderRespuesta = { disponible: true; vistas: string[]; consejo: { texto: string; href?: string; leccion?: string } | null }
+
+/** Consejo del día según lo que está pendiente (lo primero que conviene aprender o resolver) */
+export function consejoDelDia(p: { vistas: string[]; sinImputar: number; faltanReglas: number; extractosPendientes: number; mesSinCerrar: string | null }): AprenderRespuesta['consejo'] {
+  if (!p.vistas.includes('como-funciona')) return { texto: 'Empezá por acá: en tres minutos, cómo funciona la contabilidad automática.', leccion: 'como-funciona' }
+  if (p.faltanReglas > 0) return { texto: `Hay ${p.faltanReglas} cosa${p.faltanReglas === 1 ? '' : 's'} que el sistema no sabe a qué cuenta mandar. Enseñáselas una vez y se asientan solas.`, href: '/contable/contabilidad/automatico?tab=ensenar', leccion: 'sin-imputar' }
+  if (p.sinImputar > 0) return { texto: `Quedaron ${p.sinImputar} movimientos sin imputar. Mirá el motivo de cada uno.`, href: '/contable/contabilidad/diario', leccion: 'sin-imputar' }
+  if (p.extractosPendientes > 0) return { texto: `Hay ${p.extractosPendientes} renglones del banco para revisar.`, href: '/contable/contabilidad/bancos', leccion: 'bancos' }
+  if (p.mesSinCerrar) return { texto: `El mes ${p.mesSinCerrar} todavía no se cerró. La lista de cierre dice qué falta.`, href: '/contable/contabilidad/cierre', leccion: 'cierre' }
+  const pendiente = LECCIONES.find((l) => !p.vistas.includes(l.id))
+  if (pendiente) return { texto: `Todo al día. Para seguir aprendiendo: «${pendiente.titulo}» (${pendiente.minutos} min).`, leccion: pendiente.id }
+  return { texto: 'Todo al día y todas las lecciones vistas. Probá preguntarle algo al contable virtual.', href: '/contable/contabilidad/preguntar' }
+}

@@ -141,7 +141,17 @@ export type NuevoAsiento = {
   origen_id?: string | null
   comprobante?: string | null
   usuario?: string | null
+  /** Huella del contenido (asientos automáticos): si no cambió, no se regraba */
+  huella?: string | null
   renglones: RenglonAsiento[]
+}
+
+/** El plan ya leído, para grabar muchos asientos sin leerlo cada vez */
+export type PlanCargado = { cuentas: Cuenta[]; claves: Partial<Record<ClaveCuenta, string>> }
+
+export async function cargarPlan(admin: SupabaseClient): Promise<PlanCargado> {
+  const [cuentas, claves] = await Promise.all([leerCuentas(admin), leerClaves(admin)])
+  return { cuentas, claves }
 }
 
 export type ResultadoAsiento = { ok: true; id: string } | { ok: false; motivo: string; sinImputar: boolean }
@@ -153,7 +163,7 @@ const textoRef = (r: CuentaRef) => ('clave' in r ? `«${CLAVES_CUENTA[r.clave] ?
  * código que no existe) o la base lo rechaza, no graba nada y, si el
  * movimiento tiene origen_id, lo deja en «Sin imputar» para corregirlo.
  */
-export async function registrarAsiento(admin: SupabaseClient, a: NuevoAsiento): Promise<ResultadoAsiento> {
+export async function registrarAsiento(admin: SupabaseClient, a: NuevoAsiento, plan?: PlanCargado): Promise<ResultadoAsiento> {
   const pendiente = async (motivo: string): Promise<ResultadoAsiento> => {
     if (a.origen_id) {
       await admin.from('contable_sin_imputar').upsert(
@@ -165,7 +175,7 @@ export async function registrarAsiento(admin: SupabaseClient, a: NuevoAsiento): 
   }
 
   const necesitaPlan = a.renglones.some((r) => !('id' in r.cuenta))
-  const [cuentas, claves] = necesitaPlan ? await Promise.all([leerCuentas(admin), leerClaves(admin)]) : [[], {}]
+  const [cuentas, claves] = plan ? [plan.cuentas, plan.claves] : necesitaPlan ? await Promise.all([leerCuentas(admin), leerClaves(admin)]) : [[], {}]
   const porCodigo = new Map(cuentas.map((c) => [c.codigo, c.id]))
 
   const lineas: LineaCarga[] = []
@@ -179,7 +189,7 @@ export async function registrarAsiento(admin: SupabaseClient, a: NuevoAsiento): 
   }
 
   const { data, error } = await admin.rpc('contable_registrar_asiento', {
-    p: { fecha: a.fecha, descripcion: a.descripcion, origen: a.origen, origen_id: a.origen_id ?? null, comprobante: a.comprobante ?? null, usuario: a.usuario ?? null, lineas },
+    p: { fecha: a.fecha, descripcion: a.descripcion, origen: a.origen, origen_id: a.origen_id ?? null, comprobante: a.comprobante ?? null, usuario: a.usuario ?? null, huella: a.huella ?? null, lineas },
   })
   if (error) {
     if (faltaTablaPlan(error)) throw error

@@ -18,12 +18,14 @@ export type ParteSector = {
   href?: string
 }
 
-export function Sector({ titulo, subtitulo, icon: Icon, partes, children }: {
+export function Sector({ titulo, subtitulo, icon: Icon, partes, children, arriba }: {
   titulo: string
   subtitulo: string
   icon: LucideIcon
   partes: ParteSector[]
   children?: React.ReactNode
+  /** Lo que va entre el título y la lista */
+  arriba?: React.ReactNode
 }) {
   return (
     <div className="mx-auto max-w-lg space-y-4 pb-32">
@@ -36,6 +38,7 @@ export function Sector({ titulo, subtitulo, icon: Icon, partes, children }: {
           <p className="text-[12px] text-[#7d6c64]">{subtitulo}</p>
         </div>
       </div>
+      {arriba}
       <ul className="space-y-2">
         {partes.map((p) => {
           const contenido = (

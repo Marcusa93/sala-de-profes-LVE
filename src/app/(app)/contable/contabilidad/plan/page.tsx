@@ -302,7 +302,7 @@ export default function PlanDeCuentasPage() {
         <>
           <section className={TARJETA}>
             <p className="text-[12px] leading-snug text-[#7d6c64]">
-              Cada carga operativa genera su asiento sola. Las reglas usan estas cuentas; si se cambia una, los asientos nuevos van a la cuenta nueva. Hoy solo corren los ajustes del contador: las demás reglas arrancan con su etapa.
+              Cada carga operativa genera su asiento sola. Las reglas usan estas cuentas; si se cambia una, los asientos nuevos van a la cuenta nueva. Las marcadas «Activa» corren solas cada noche; las demás arrancan con su etapa.
             </p>
           </section>
           <ul className="space-y-2">

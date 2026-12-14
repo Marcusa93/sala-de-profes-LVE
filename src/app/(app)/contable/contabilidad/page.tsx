@@ -1,31 +1,60 @@
 'use client'
 
-import { BookOpen, CalendarCheck, FileSpreadsheet, ListTree, Lock, Scale, Workflow } from 'lucide-react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import {
+  BellRing, BookOpen, Bot, CalendarCheck, FileSpreadsheet, FileText, GraduationCap, Landmark, LineChart, ListTree, MessageCircleQuestion, Scale, Sparkles, Workflow,
+} from 'lucide-react'
 import { Sector } from '../_components/Sector'
+import { fetcherIva } from '../../iva/_components/formato'
+import { LECCION, type AprenderRespuesta } from '@/lib/contable/automatico'
 
 // ---------------------------------------------------------------------------
-// Contable · Contabilidad (Marco, 13/12, con el Excel Plan_de_Cuentas_LVE)
+// Contable · Contabilidad (Marco, 13/12 y 14/12)
 // ---------------------------------------------------------------------------
 // El plan de cuentas, los asientos y los reportes para el contador. Ningún
-// asiento se carga a mano: cada carga de Ventas, Compras, Finanzas e
-// Impositivo genera el suyo. Solo se cargan a mano los saldos iniciales y los
-// ajustes del contador.
+// asiento se carga a mano: cada noche se generan solos desde Fudo, Cuentas
+// corrientes y ARCA. Las personas revisan, le enseñan al sistema y cierran el
+// mes. Arriba, el consejo del día: lo próximo que conviene hacer o aprender.
 // ---------------------------------------------------------------------------
+
+function Consejo() {
+  const { data } = useSWR<AprenderRespuesta>('/api/contable/aprender', fetcherIva, { revalidateOnFocus: false })
+  const c = data?.consejo
+  if (!c) return null
+  const href = c.href ?? (c.leccion ? `/contable/contabilidad/aprender?leccion=${c.leccion}` : null)
+  return (
+    <div className="space-y-1.5 rounded-2xl bg-[#006d5a] p-3.5 text-white">
+      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/70"><Sparkles className="size-3.5" /> Para hoy</p>
+      <p className="text-[13.5px] font-semibold leading-snug">{c.texto}</p>
+      <div className="flex flex-wrap gap-3 text-[12px] font-bold">
+        {href && <Link href={href} className="underline">Ir</Link>}
+        {c.leccion && c.href && <Link href={`/contable/contabilidad/aprender?leccion=${c.leccion}`} className="underline text-white/80">Cómo se hace: {LECCION[c.leccion]?.titulo}</Link>}
+      </div>
+    </div>
+  )
+}
 
 export default function ContabilidadPage() {
   return (
     <Sector
       titulo="Contabilidad"
-      subtitulo="Plan de cuentas, asientos y reportes para el contador"
+      subtitulo="Asientos automáticos, revisión, cierre y reportes"
       icon={BookOpen}
+      arriba={<Consejo />}
       partes={[
-        { titulo: 'Plan de cuentas', descripcion: 'Las cuentas, los centros de costo y a qué cuenta va cada asiento automático. Se edita o se sube el Excel', icon: ListTree, href: '/contable/contabilidad/plan' },
+        { titulo: 'Aprender', descripcion: 'Lecciones cortas para Joaquín y el contador: cómo funciona, debe y haber, cómo enseñarle al sistema, conciliar, cerrar', icon: GraduationCap, href: '/contable/contabilidad/aprender' },
+        { titulo: 'Automático', descripcion: 'Qué hizo el sistema anoche, el control diario y las reglas que aprendió. Acá se le enseña lo que no sabe', icon: Workflow, href: '/contable/contabilidad/automatico' },
+        { titulo: 'Preguntale al contable', descripcion: 'Preguntas en castellano sobre los números o sobre conceptos. Responde solo con datos reales', icon: MessageCircleQuestion, href: '/contable/contabilidad/preguntar' },
+        { titulo: 'Bancos', descripcion: 'Subí el extracto y se concilia solo lo que ya está asentado. Lo demás viene con propuesta', icon: Landmark, href: '/contable/contabilidad/bancos' },
+        { titulo: 'Leer una factura', descripcion: 'Foto o PDF de una factura: se leen los datos y se cargan en IVA compras', icon: FileText, href: '/contable/contabilidad/facturas' },
+        { titulo: 'Vencimientos', descripcion: 'Impuestos, préstamos, servicios y cheques diferidos, con aviso al celular', icon: BellRing, href: '/contable/contabilidad/vencimientos' },
+        { titulo: 'Libro diario y ajustes', descripcion: 'Todos los asientos, con su origen y por qué. Ajustes del contador y lo que quedó sin imputar', icon: FileSpreadsheet, href: '/contable/contabilidad/diario' },
+        { titulo: 'Cierre del mes', descripcion: 'La lista de lo que falta. Con el mes cerrado no se puede tocar nada', icon: CalendarCheck, href: '/contable/contabilidad/cierre' },
+        { titulo: 'Informe y resultados', descripcion: 'Estado de resultados por sucursal y el informe del mes para los socios', icon: LineChart, href: '/contable/contabilidad/informe' },
+        { titulo: 'Plan de cuentas', descripcion: 'Las cuentas, los centros de costo y las cuentas de cada regla', icon: ListTree, href: '/contable/contabilidad/plan' },
         { titulo: 'Saldos iniciales', descripcion: 'El saldo de cada cuenta el día antes del arranque: el asiento de apertura', icon: Scale, href: '/contable/contabilidad/apertura' },
-        { titulo: 'Libro diario y ajustes', descripcion: 'Todos los asientos, con su origen y quién los cargó. Ajustes del contador y lo que quedó sin imputar', icon: FileSpreadsheet, href: '/contable/contabilidad/diario' },
-        { titulo: 'Asientos automáticos', descripcion: 'Ventas del día, cajas, bancos, facturas de compra, órdenes de pago y liquidaciones generan su asiento solos', icon: Workflow },
-        { titulo: 'Mayor y sumas y saldos', descripcion: 'Libro mayor por cuenta, balance de sumas y saldos y estado de resultados por sucursal', icon: Scale },
-        { titulo: 'Cierre mensual', descripcion: 'Arqueo, conciliación de bancos, proveedores, tarjetas, conteo de stock y CMV. El mes cerrado no se puede tocar', icon: CalendarCheck },
-        { titulo: 'Bloqueo de meses cerrados', descripcion: 'Lo entregado al contador no cambia', icon: Lock },
+        { titulo: 'Mayor y sumas y saldos', descripcion: 'Libro mayor por cuenta y balance de sumas y saldos', icon: Bot },
       ]}
     />
   )
