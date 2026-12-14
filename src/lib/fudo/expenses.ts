@@ -193,9 +193,11 @@ export async function fetchFudoExpensesConMeta(
         // estado (el importador leía todo en 0 y no traía nada, 4/11)
         `/expenses?include=payments,provider,expenseItems.ingredient,expenseItems.product`
         + '&fields[expense]=amount,status,canceled,createdAt,date,receiptNumber,receiptType,expenseCategory,dueDate,description,provider,payments,expenseItems&fields[expenseItem]=price,quantity,ingredient,product'
-        // Otra cuenta: los más nuevos primero, así el tope de 20 páginas
-        // nunca deja afuera lo reciente (Santa Fe queda como estaba)
-        + (otra ? '&sort=-id' : '')
+        // Los más nuevos primero, así el tope de 20 páginas (4.000 gastos)
+        // deja afuera lo más viejo y nunca lo reciente. Santa Fe pedía del más
+        // viejo al más nuevo: al pasar los 4.000 gastos (2.722 el 14/12/2026)
+        // se perdían los nuevos y el food cost real caía sin aviso.
+        + '&sort=-id'
         + `&page[size]=${pageSize}&page[number]=${page}`,
       )
       const data = Array.isArray(res.data) ? res.data : []

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { importeLinea } from '@/lib/ventas/importe'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
@@ -15,8 +16,8 @@ import { isSocio } from '@/lib/roles'
 //
 // Por plato sin receta:
 //   units   = Σ quantity
-//   revenue = Σ (quantity × raw_payload.price)  — filas con price nulo/0 se
-//             ignoran para el revenue (modificadores), pero no aportan monto.
+//   revenue = Σ raw_payload.price (es el total de la línea, ver
+//             src/lib/ventas/importe.ts) — filas con price nulo/0 no aportan monto.
 //
 // Resumen:
 //   revenue_total       = TODAS las ventas del período (con y sin receta)
@@ -142,7 +143,7 @@ export async function GET(request: NextRequest) {
     for (const s of sales) {
       const qty = Number(s.quantity ?? 0)
       const price = s.price != null ? Number(s.price) : null
-      const rowRevenue = price != null && price > 0 ? qty * price : 0
+      const rowRevenue = importeLinea(price)
       revenueTotal += rowRevenue
       if (!s.fudo_product_id) continue
       const agg = byProduct.get(s.fudo_product_id) ?? { units: 0, revenue: 0 }

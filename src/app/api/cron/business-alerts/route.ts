@@ -3,6 +3,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { notifyEvent } from '@/lib/push/notify-event'
 import { fetchFudoExpenses } from '@/lib/fudo/expenses'
 import { costRecipes } from '@/lib/recipes/recipe-cost'
+import { crearVentasNetas, importeLinea } from '@/lib/ventas/importe'
+import { cargarGrupoPorProveedorFudo, desglosarCompras } from '@/lib/compras/mercaderia'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/business-alerts
@@ -11,7 +13,8 @@ import { costRecipes } from '@/lib/recipes/recipe-cost'
 // desvíos que importan, no un dashboard. Calcula 3 bloques sobre la última
 // semana (7d) vs la previa (días 8-14), fechas AR (UTC-3):
 //
-//   1) FOOD COST REAL = compras Fudo de la semana / ventas de la semana.
+//   1) FOOD COST REAL = compras de mercadería de la semana (gastos de Fudo de
+//      proveedores de mercadería o sin rubro) / lo cobrado en la semana.
 //      Semáforo: ok ≤35%, atención 35-42%, alerta >42%. Comparado vs previa.
 //   2) INSUMOS QUE SE ENCARECIERON: gastos single-ingredient (~60d), último
 //      precio vs promedio de los anteriores; top 3 con suba ≥15%.
@@ -73,36 +76,38 @@ export async function GET(request: NextRequest) {
     const since60 = arStartOfDayUTC(arDateMinus(60)).toISOString()
     const expenses = await fetchFudoExpenses(since60)
 
-    // --- Compras de cada ventana (todos los gastos, por fecha) ---
-    const purchasesWeek = expenses
-      .filter((e) => e.date >= weekStartUTC.toISOString() && e.date < nowUTC.toISOString())
-      .reduce((s, e) => s + e.amount, 0)
-    const purchasesPrev = expenses
-      .filter((e) => e.date >= prevStartUTC.toISOString() && e.date < weekStartUTC.toISOString())
-      .reduce((s, e) => s + e.amount, 0)
+    // --- Compras de mercadería de cada ventana (sin descartables ni otros gastos) ---
+    const grupoPorProveedor = await cargarGrupoPorProveedorFudo(admin)
+    const purchasesWeek = desglosarCompras(
+      expenses.filter((e) => e.date >= weekStartUTC.toISOString() && e.date < nowUTC.toISOString()),
+      grupoPorProveedor,
+    ).paraFoodCost
+    const purchasesPrev = desglosarCompras(
+      expenses.filter((e) => e.date >= prevStartUTC.toISOString() && e.date < weekStartUTC.toISOString()),
+      grupoPorProveedor,
+    ).paraFoodCost
 
-    // --- Ventas de cada ventana (Σ qty × price desde fudo_sales) ---
+    // --- Lo cobrado en cada ventana (sale_total de cada ticket, con descuentos) ---
     async function salesTotal(fromUTC: Date, toUTC: Date): Promise<number> {
-      let total = 0
+      const netas = crearVentasNetas()
       const PAGE = 1000
       for (let page = 0; page < 50; page++) {
         const from = page * PAGE
         const { data, error } = await admin
           .from('fudo_sales')
-          .select('quantity, raw_payload')
+          .select('fudo_ticket_id, price:raw_payload->price, sale_total:raw_payload->sale_total')
           .gte('sold_at', fromUTC.toISOString())
           .lt('sold_at', toUTC.toISOString())
           .order('id', { ascending: true })
           .range(from, from + PAGE - 1)
         if (error) throw new Error(error.message)
         if (!data || data.length === 0) break
-        for (const row of data) {
-          const price = Number((row.raw_payload as Record<string, unknown> | null)?.price ?? 0)
-          total += Number(row.quantity ?? 0) * price
+        for (const row of data as unknown as { fudo_ticket_id: string | null; price: unknown; sale_total: unknown }[]) {
+          netas.agregar(row.fudo_ticket_id, row.price, row.sale_total)
         }
         if (data.length < PAGE) break
       }
-      return total
+      return netas.total()
     }
 
     const salesWeek = await salesTotal(weekStartUTC, nowUTC)
@@ -196,7 +201,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    type DishAgg = { name: string; recipeId: string; units: number; revenue: number }
+    type DishAgg = { name: string; recipeId: string; units: number; pricedUnits: number; revenue: number }
     const dishByFudoId = new Map<string, DishAgg>()
 
     if (infoByFudoId.size > 0) {
@@ -218,15 +223,20 @@ export async function GET(request: NextRequest) {
           const info = infoByFudoId.get(row.fudo_product_id as string)
           if (!info) continue
           const qty = Number(row.quantity ?? 0)
-          const price = Number((row.raw_payload as Record<string, unknown> | null)?.price ?? 0)
+          // price es el TOTAL de la línea (ver src/lib/ventas/importe.ts)
+          const importe = importeLinea((row.raw_payload as Record<string, unknown> | null)?.price)
           const agg = dishByFudoId.get(row.fudo_product_id as string) ?? {
             name: info.name,
             recipeId: info.recipeId,
             units: 0,
+            pricedUnits: 0,
             revenue: 0,
           }
           agg.units += qty
-          agg.revenue += qty * price
+          if (importe > 0) {
+            agg.pricedUnits += qty
+            agg.revenue += importe
+          }
           dishByFudoId.set(row.fudo_product_id as string, agg)
         }
         if (data.length < PAGE) break
@@ -247,7 +257,9 @@ export async function GET(request: NextRequest) {
         // Solo platos con costo CONFIABLE completo — un food cost parcial
         // dispararía alertas con números fantasma.
         if (!rc || !rc.confiable || rc.cost <= 0) continue
-        const avgPrice = d.revenue / d.units
+        // Precio promedio solo de las líneas con precio (las de $0 son consumo
+        // interno o modificadores y bajaban el promedio)
+        const avgPrice = d.pricedUnits > 0 ? d.revenue / d.pricedUnits : 0
         if (avgPrice <= 0) continue
         const pct = (rc.cost / avgPrice) * 100
         if (pct > 42) badMargin.push({ name: d.name, pct, units: d.units })

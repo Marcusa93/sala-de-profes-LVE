@@ -31,6 +31,8 @@ const SOCIO_ROUTES = [
   '/ventas',
   '/admin/reportes/ventas',
   '/admin/reportes/control',
+  // Montos de compras por proveedor (rubros para el food cost)
+  '/proveedores/rubros',
 ]
 
 export async function middleware(request: NextRequest) {

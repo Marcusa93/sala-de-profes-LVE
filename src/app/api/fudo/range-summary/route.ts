@@ -19,9 +19,10 @@ import type { RangeData } from '@/app/(app)/ventas/_components/types'
 //
 // fresh=1 (solo manager): si el rango toca hoy/ayer, importa las ventas de
 // hoy+ayer desde Fudo antes de agregar (throttle de 5 min por instancia).
-// costos=1 (solo manager): agrega comprasFudo y foodCostReal del período
-// usando los gastos de Fudo (se omite con nota si el rango excede la
-// cobertura del cache de gastos).
+// costos=1 (solo manager): agrega comprasFudo (gastos de Fudo de proveedores
+// de mercadería o sin rubro, ver src/lib/compras/mercaderia.ts) y
+// foodCostReal = comprasFudo / lo cobrado (Σ sale_total de los tickets). Se
+// omite con nota si el rango excede la cobertura del cache de gastos.
 // ---------------------------------------------------------------------------
 
 export const dynamic = 'force-dynamic'
@@ -115,7 +116,8 @@ export async function GET(request: NextRequest) {
     })
 
     // Adaptar al shape DashboardData que CompareView ya consume.
-    // Nota de fuente: acá el facturado es Σ qty×price de línea (no ve los
+    // Nota de fuente: acá el facturado es Σ price de línea (price ya es el
+    // total de la línea; no ve los
     // descuentos de ticket que sí ve sale.total en el modo Día en vivo).
     const canalLabel: Record<VentasCanal, string> = {
       local: 'En local',
@@ -176,15 +178,22 @@ export async function GET(request: NextRequest) {
         if (cacheLleno && !Number.isNaN(gastoMasViejoMs) && fromMs < gastoMasViejoMs) {
           result.costosNota = 'El rango pide gastos más viejos que los que Fudo devuelve (tope del cache de gastos): food cost omitido.'
         } else {
-          const comprasFudo = gastos
-            .filter((g) => {
-              const t = Date.parse(g.date)
-              return !Number.isNaN(t) && t >= fromMs && t < toMs
-            })
-            .reduce((s, g) => s + g.amount, 0)
-          result.comprasFudo = Math.round(comprasFudo)
-          if (agg.totales.revenue > 0) {
-            result.foodCostReal = Math.round((comprasFudo / agg.totales.revenue) * 1000) / 1000
+          const { cargarGrupoPorProveedorFudo, desglosarCompras } = await import('@/lib/compras/mercaderia')
+          const delRango = gastos.filter((g) => {
+            const t = Date.parse(g.date)
+            return !Number.isNaN(t) && t >= fromMs && t < toMs
+          })
+          const desglose = desglosarCompras(delRango, await cargarGrupoPorProveedorFudo(admin))
+          const comprasFudo = desglose.paraFoodCost
+          result.comprasFudo = comprasFudo
+          result.comprasDesglose = desglose
+          // Lo cobrado (con descuentos); si no vino, el facturado de líneas
+          const ventas = agg.totales.revenueNeto ?? agg.totales.revenue
+          if (ventas > 0) {
+            result.foodCostReal = Math.round((comprasFudo / ventas) * 1000) / 1000
+          }
+          if (desglose.sinRubro > 0) {
+            result.costosNota = `Incluye $${desglose.sinRubro.toLocaleString('es-AR')} de proveedores sin rubro. Sin contar descartables ni otros gastos.`
           }
         }
       } catch (err) {

@@ -6,7 +6,9 @@
 // range-summary) o avisa con dataHasta.
 //
 // Reglas de oro (medidas contra producción 2026-09-09, NO re-medir):
-//   - revenue de línea = quantity × raw_payload.price (price es UNITARIO).
+//   - revenue de línea = raw_payload.price, que es el TOTAL de la línea (no el
+//     unitario: ver src/lib/ventas/importe.ts, medido el 14/12/2026). Hasta
+//     esa fecha se multiplicaba por quantity y la facturación salía inflada.
 //   - item_name viene null en el 98,7% de las filas → los nombres salen SIEMPRE
 //     de menu_items.name por fudo_product_id.
 //   - La categoría real es menu_items.menu_category_id → menu_categories.
@@ -20,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { crearVentasNetas, importeLinea } from '@/lib/ventas/importe'
 
 /** Primer día con datos continuos en fudo_sales. Antes hay un hueco total. */
 export const VENTAS_DATA_DESDE = '2026-05-02'
@@ -47,7 +50,13 @@ export type VentasFiltro = {
 }
 
 export type VentasTotales = {
+  /** Σ importe de línea (antes de descuentos de ticket). */
   revenue: number
+  /**
+   * Lo cobrado (Σ sale_total de cada ticket, con descuentos). Solo sin
+   * filtros: con filtros el total del ticket incluye líneas filtradas.
+   */
+  revenueNeto?: number
   unidades: number
   tickets: number
   ticketPromedio: number
@@ -84,6 +93,7 @@ type SaleRow = {
   sold_at: string
   price: number | string | null
   sale_type: string | null
+  sale_total: number | string | null
 }
 
 type MenuInfo = { name: string; menuCategoryId: string | null }
@@ -187,7 +197,7 @@ export async function aggregateVentas(
     for (let page = 0; page < MAX_PAGES; page++) {
       let query = admin
         .from('fudo_sales')
-        .select('fudo_ticket_id, fudo_product_id, quantity, sold_at, price:raw_payload->price, sale_type:raw_payload->>sale_type')
+        .select('fudo_ticket_id, fudo_product_id, quantity, sold_at, price:raw_payload->price, sale_type:raw_payload->>sale_type, sale_total:raw_payload->sale_total')
         .gte('sold_at', fromUTC)
         .lt('sold_at', toUTC)
         .order('id', { ascending: true })
@@ -226,6 +236,10 @@ export async function aggregateVentas(
   const nuevoBucket = (): Bucket => ({ revenue: 0, unidades: 0, tickets: new Set() })
 
   const total = nuevoBucket()
+  // Lo cobrado por ticket (con descuentos): solo tiene sentido sin filtros
+  const netas = crearVentasNetas()
+  const sinFiltros = !filtro.productos?.length && !filtro.categorias?.length && !filtro.canal
+    && !filtro.dows?.length && filtro.horaDesde == null && filtro.horaHasta == null
   const porDia = new Map<string, Bucket>()
   const porDow = new Map<number, Bucket>()
   const porHora = new Map<number, Bucket>()
@@ -281,7 +295,8 @@ export async function aggregateVentas(
     const canal = canalDe(row.sale_type, esPedidosYa)
     if (filtro.canal && canal !== filtro.canal) continue
 
-    const lineRevenue = qty * price
+    const lineRevenue = importeLinea(price)
+    netas.agregar(row.fudo_ticket_id, price, row.sale_total)
     const acumular = (b: Bucket) => {
       b.revenue += lineRevenue
       b.unidades += qty
@@ -334,6 +349,7 @@ export async function aggregateVentas(
   })
 
   const totales = aTotales(total)
+  if (sinFiltros) totales.revenueNeto = Math.round(netas.total())
 
   return {
     // Rango entero sin datos: devolvemos el pedido tal cual (no hay rango

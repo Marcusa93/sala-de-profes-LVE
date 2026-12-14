@@ -1,4 +1,5 @@
 import type { VentasAgregadas } from '@/lib/ventas/aggregate'
+import type { ComprasDesglose } from '@/lib/compras/mercaderia'
 
 export type TicketItem = { name: string; qty: number; price: number }
 
@@ -38,9 +39,11 @@ export type DashboardData = {
  */
 export type RangeData = DashboardData &
   Pick<VentasAgregadas, 'byDay' | 'byDow' | 'byCanal' | 'byCategoria' | 'byProduct' | 'dataHasta' | 'truncado'> & {
-    /** Solo manager con costos=1: Σ gastos de Fudo del período. */
+    /** Solo manager con costos=1: gastos de Fudo de mercadería (y sin rubro) del período. */
     comprasFudo?: number
-    /** Solo manager con costos=1: comprasFudo ÷ facturado (0-1). */
+    /** Solo manager con costos=1: todos los gastos del período, por grupo de rubro. */
+    comprasDesglose?: ComprasDesglose
+    /** Solo manager con costos=1: comprasFudo ÷ lo cobrado (0-1). */
     foodCostReal?: number
     /** Por qué no se pudo calcular el food cost, si aplica. */
     costosNota?: string

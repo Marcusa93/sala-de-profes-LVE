@@ -482,7 +482,7 @@ function TablaProductos({ a, b }: { a: RangeData; b: RangeData }) {
   )
 }
 
-/** 'Compras Fudo $X · food cost real Y%' por período (solo manager). */
+/** 'Compras de mercadería $X · food cost real Y%' por período (solo manager). */
 function TablaDeltaProductos({ rows }: { rows: ProdDelta[] }) {
   return (
     <div className="overflow-x-auto">
@@ -508,7 +508,7 @@ function CeldaFoodCost({ d, color }: { d: RangeData; color: string }) {
     <div className="rounded-xl border bg-card px-3 py-2">
       {d.comprasFudo != null ? (
         <p className="text-[11px] text-[#3d2c24]">
-          Compras Fudo <strong className="tabular-nums" style={{ color }}>{formatPrice(d.comprasFudo)}</strong>
+          Compras de mercadería <strong className="tabular-nums" style={{ color }}>{formatPrice(d.comprasFudo)}</strong>
           {d.foodCostReal != null && (
             <> · food cost real <strong className="tabular-nums" style={{ color }}>{(d.foodCostReal * 100).toFixed(1)}%</strong></>
           )}

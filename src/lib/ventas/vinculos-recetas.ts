@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { importeLinea } from '@/lib/ventas/importe'
 
 // ---------------------------------------------------------------------------
 // Platos vendidos ↔ insumos: que cada venta descuente lo que consume
@@ -352,7 +353,8 @@ export async function buildVentasVinculos(admin: SupabaseClient, days = 30): Pro
   for (const v of ventas) {
     const p = String(v.fudo_product_id)
     const units = Number(v.quantity) || 0
-    const revenue = units * (Number(v.raw_payload?.price) || 0)
+    // price es el total de la línea (ver src/lib/ventas/importe.ts)
+    const revenue = importeLinea(v.raw_payload?.price)
     revenueTotal += revenue
     const acc = porProducto.get(p) ?? { units: 0, revenue: 0 }
     acc.units += units

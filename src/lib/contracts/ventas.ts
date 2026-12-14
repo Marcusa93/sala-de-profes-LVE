@@ -5,6 +5,8 @@
 // Supabase fudo_sales is a log, not the live state
 // ---------------------------------------------------------------------------
 
+import { importeLinea } from '@/lib/ventas/importe'
+
 export type SaleState = 'CLOSED' | 'IN-COURSE' | 'PAYMENT-PROCESS'
 
 export type SaleTicket = {
@@ -55,16 +57,16 @@ export function deriveVentasResumen(tickets: SaleTicket[]): VentasResumen {
   for (const ticket of closed) {
     for (const item of ticket.items) {
       if (item.canceled) continue
-      // price es UNITARIO: el revenue de la línea es quantity × price.
+      // price es el TOTAL de la línea (ver src/lib/ventas/importe.ts).
       // (El totalFacturado sigue saliendo de ticket.total, que respeta los
       // descuentos de ticket; este revenue por producto no los ve.)
       const key = item.productId
       const ex = productMap.get(key)
       if (ex) {
         ex.qty += item.quantity
-        ex.revenue += item.quantity * item.price
+        ex.revenue += importeLinea(item.price)
       } else {
-        productMap.set(key, { name: item.productName, qty: item.quantity, revenue: item.quantity * item.price })
+        productMap.set(key, { name: item.productName, qty: item.quantity, revenue: importeLinea(item.price) })
       }
     }
   }

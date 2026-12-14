@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { importeLinea } from '@/lib/ventas/importe'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
@@ -231,7 +232,7 @@ export async function GET(request: NextRequest) {
 
       const qty = Number(s.quantity ?? 0)
       const price = s.price != null ? Number(s.price) : null
-      const rowRevenue = price != null && price > 0 ? qty * price : 0
+      const rowRevenue = importeLinea(price)
       revenueTotal += rowRevenue
       unitsTotal += qty
       momento.revenue += rowRevenue
@@ -243,7 +244,7 @@ export async function GET(request: NextRequest) {
       agg.revenue += rowRevenue
       if (price != null && price > 0) {
         agg.pricedUnits += qty
-        agg.pricedRevenue += qty * price
+        agg.pricedRevenue += importeLinea(price)
       }
       momento.byProduct.set(s.fudo_product_id, agg)
     }

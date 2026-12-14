@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { fudo } from '@/lib/fudoClient'
 import { isSocio } from '@/lib/roles'
+import { importeLinea } from '@/lib/ventas/importe'
 
 // ---------------------------------------------------------------------------
 // GET /api/fudo/auto-sync — Real-time sales from Fudo
@@ -134,18 +135,17 @@ export async function GET(request: NextRequest) {
 
         ticketItems.push({ name, qty, price })
 
-        // Aggregate product sales — el price de Fudo es UNITARIO, así que el
-        // revenue de la línea es qty × price (sumar solo price subestimaba
-        // las líneas con cantidad > 1).
+        // Aggregate product sales — el price de Fudo es el TOTAL de la línea
+        // (ver src/lib/ventas/importe.ts): el revenue de la línea es price.
         // OJO: el totalFacturado del día sigue saliendo de sale.total, que
         // respeta descuentos de ticket; este revenue por producto no los ve.
         const prodKey = productRef?.id ?? item.id
         const existing = productSales.get(prodKey)
         if (existing) {
           existing.qty += qty
-          existing.revenue += qty * price
+          existing.revenue += importeLinea(price)
         } else {
-          productSales.set(prodKey, { name, qty, revenue: qty * price })
+          productSales.set(prodKey, { name, qty, revenue: importeLinea(price) })
         }
       }
 

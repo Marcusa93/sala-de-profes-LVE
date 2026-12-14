@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { importeLinea } from '@/lib/ventas/importe'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isKitchenRole, isSocio } from '@/lib/roles'
@@ -619,7 +620,7 @@ export async function buildCadena(
         if (s.sold_at >= sinceShort) agg.units7 += qty
         if (price != null && price > 0) {
           agg.pricedUnits += qty
-          agg.pricedRevenue += qty * price
+          agg.pricedRevenue += importeLinea(price)
         }
         byProduct.set(s.fudo_product_id, agg)
       }

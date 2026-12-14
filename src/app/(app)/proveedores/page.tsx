@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import Link from 'next/link'
-import { isManagerOrAbove } from '@/lib/roles'
+import { isManagerOrAbove, isSocio } from '@/lib/roles'
 import { Truck, Plus, Search, Loader2, RefreshCw, AlertTriangle, ArrowRight, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
@@ -272,6 +272,12 @@ export default function ProveedoresPage() {
       </div>
 
       <VinculosAviso />
+
+      {isSocio(profile?.role) && (
+        <Link href="/proveedores/rubros" className="flex items-center justify-end gap-1 text-[12px] font-semibold text-[#006d5a]">
+          Rubro de cada proveedor (food cost) <ArrowRight className="size-3.5" />
+        </Link>
+      )}
 
       {/* Alert banner */}
       {suppliersWithAlerts.size > 0 && (

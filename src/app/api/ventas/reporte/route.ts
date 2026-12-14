@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
 import { costRecipes } from '@/lib/recipes/recipe-cost'
+import { importeLinea } from '@/lib/ventas/importe'
 
 // ---------------------------------------------------------------------------
 // GET /api/ventas/reporte?days=30|60|90
@@ -120,7 +121,7 @@ export async function GET(request: NextRequest) {
       agg.units += qty
       if (price != null && price > 0) {
         agg.pricedUnits += qty
-        agg.pricedRevenue += qty * price
+        agg.pricedRevenue += importeLinea(price)
       }
       byProduct.set(s.fudo_product_id, agg)
     }

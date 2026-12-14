@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import type { Supplier, SupplierFormData } from './types'
 import { DOW_SHORT } from './types'
+import { RUBROS } from '@/lib/compras/mercaderia'
 
 type Props = {
   open: boolean
@@ -45,6 +46,23 @@ export function SupplierDialog({ open, onClose, editingSupplier, formData, onFor
               placeholder="Nombre del proveedor"
               className="rounded-xl border-[#ebe6df] bg-[#faf8f5] text-[#3d2c24] placeholder:text-[#a39e97] focus-visible:ring-[#006d5a]"
             />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="supplier-rubro" className="text-xs font-semibold text-[#3d2c24]">Rubro</Label>
+            <p className="text-[11px] text-[#a39e97]">Define si sus compras cuentan para el food cost.</p>
+            <select
+              id="supplier-rubro"
+              value={formData.category.trim().toLowerCase() || 'otros'}
+              onChange={(e) => onFormChange({ category: e.target.value })}
+              className="w-full rounded-xl border border-[#ebe6df] bg-[#faf8f5] px-3 py-2 text-[13px] text-[#3d2c24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#006d5a]"
+            >
+              {formData.category.trim() && !RUBROS.some((r) => r.valor === formData.category.trim().toLowerCase()) && (
+                <option value={formData.category.trim().toLowerCase()}>{formData.category.trim()}</option>
+              )}
+              {RUBROS.map((r) => (
+                <option key={r.valor} value={r.valor}>{r.etiqueta}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="supplier-contact" className="text-xs font-semibold text-[#3d2c24]">Persona de contacto</Label>

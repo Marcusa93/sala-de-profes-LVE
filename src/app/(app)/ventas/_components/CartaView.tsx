@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { PlatosSinRecetaCard } from '@/components/ventas/PlatosSinRecetaCard'
 import { ChevronDown, Info, Loader2, Percent, UtensilsCrossed } from 'lucide-react'
 import { toast } from 'sonner'
@@ -39,6 +40,15 @@ type CartaData = {
     cmv_teorico: number
     food_cost_teorico_pct: number | null
     compras_total: number
+    compras_desglose?: {
+      paraFoodCost: number
+      mercaderia: number
+      sinRubro: number
+      descartables: number
+      otrosGastos: number
+      total: number
+    } | null
+    ventas_netas?: number
     food_cost_real_pct: number | null
     coverage_pct: number | null
   }
@@ -99,7 +109,10 @@ export function CartaView() {
 
   const teorico = data?.summary.food_cost_teorico_pct ?? null
   const real = data?.summary.food_cost_real_pct ?? null
-  const brecha = teorico != null && real != null ? Math.round((real - teorico) * 10) / 10 : null
+  // Con poca cobertura el teórico es el promedio de unos pocos platos (sobre
+  // todo bebidas): la brecha con el real no dice nada sobre la merma.
+  const coberturaBaja = (data?.summary.coverage_pct ?? 0) < 50
+  const brecha = teorico != null && real != null && !coberturaBaja ? Math.round((real - teorico) * 10) / 10 : null
   const color = fcColor(teorico)
   const maxMargin = data ? Math.max(...data.dishes.map(d => d.margin_unit), 1) : 1
 
@@ -176,7 +189,9 @@ export function CartaView() {
                 </div>
               </div>
               <p className="mt-1 text-[11px] text-[#a39e97]">
-                El teórico sale de las recetas; el real, de las compras. La diferencia es merma, desperdicio o compras sin registrar.
+                {coberturaBaja
+                  ? `El teórico sale de las recetas y todavía cubre solo el ${data.summary.coverage_pct ?? 0}% de las ventas: no es representativo de la carta. El real sale de las compras de mercadería sobre lo cobrado.`
+                  : 'El teórico sale de las recetas; el real, de las compras de mercadería sobre lo cobrado. La diferencia es merma, desperdicio o compras sin registrar.'}
               </p>
 
               <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -185,10 +200,14 @@ export function CartaView() {
                   <p className="mt-0.5 text-[16px] font-bold tabular-nums text-[#006d5a]">{formatPrice(data.summary.cmv_teorico)}</p>
                 </div>
                 <div className="rounded-xl bg-[#fdf6ec] px-3 py-2.5">
-                  <span className="text-[9px] font-semibold uppercase tracking-wider text-[#d4943a]">Compras</span>
+                  <span className="text-[9px] font-semibold uppercase tracking-wider text-[#d4943a]">Compras de mercadería</span>
                   <p className="mt-0.5 text-[16px] font-bold tabular-nums text-[#d4943a]">{formatPrice(data.summary.compras_total)}</p>
                 </div>
               </div>
+
+              {data.summary.compras_desglose && (
+                <ComprasDesgloseNota d={data.summary.compras_desglose} />
+              )}
 
               {data.summary.coverage_pct != null && (
                 <p className="mt-2.5 flex items-center gap-1.5 text-[10px] text-[#a39e97]">
@@ -285,3 +304,25 @@ export function CartaView() {
   )
 }
 
+/** Qué entra y qué no en las compras del food cost real. */
+function ComprasDesgloseNota({ d }: { d: NonNullable<CartaData['summary']['compras_desglose']> }) {
+  const fuera = [
+    d.descartables > 0 && `descartables ${formatPrice(d.descartables)}`,
+    d.otrosGastos > 0 && `otros gastos ${formatPrice(d.otrosGastos)}`,
+  ].filter(Boolean)
+  return (
+    <div className="mt-2 space-y-1 text-[10px] text-[#a39e97]">
+      {fuera.length > 0 && (
+        <p>No se cuentan: {fuera.join(' · ')} (mantenimiento, sueldos, limpieza, servicios).</p>
+      )}
+      {d.sinRubro > 0 && (
+        <p>
+          Incluye {formatPrice(d.sinRubro)} de proveedores sin rubro.{' '}
+          <Link href="/proveedores/rubros" className="font-semibold text-[#006d5a] underline underline-offset-2">
+            Ponerles rubro
+          </Link>
+        </p>
+      )}
+    </div>
+  )
+}

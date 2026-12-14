@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
+import { importeLinea } from '@/lib/ventas/importe'
 
 // ---------------------------------------------------------------------------
 // GET /api/ventas/balance?days=30
@@ -9,7 +10,8 @@ import { isSocio } from '@/lib/roles'
 // "Lo que se compra se compensa con lo que se vende".
 // Devuelve, para el período (default 30 días, máx 90):
 //   - serie diaria [{ date, sold, purchased }]
-//       sold      = Σ (quantity × raw_payload.price) de fudo_sales por día AR
+//       sold      = Σ raw_payload.price de fudo_sales por día AR (price es el
+//                   total de la línea: ver src/lib/ventas/importe.ts)
 //       purchased = Σ (cost_total) de stock_receipts por received_date
 //   - totales del período + balance (sold − purchased)
 //   - top 10 insumos por gasto (stock_receipts agrupado por stock_item)
@@ -107,7 +109,7 @@ export async function GET(request: NextRequest) {
     for (const s of sales) {
       const day = byDay.get(arDateOf(s.sold_at))
       if (!day) continue
-      day.sold += Number(s.quantity ?? 0) * Number(s.price ?? 0)
+      day.sold += importeLinea(s.price)
     }
 
     // Compras: serie + top insumos + desglose de pago

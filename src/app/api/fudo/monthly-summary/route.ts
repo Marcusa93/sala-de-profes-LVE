@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { isSocio } from '@/lib/roles'
 import { fetchMonthSales } from '@/lib/fudo/month-sales'
+import { importeLinea } from '@/lib/ventas/importe'
 import { format } from 'date-fns'
 
 // ---------------------------------------------------------------------------
@@ -58,13 +59,13 @@ export async function GET(request: NextRequest) {
     const productAgg = new Map<string, { qty: number; revenue: number }>()
     for (const sale of closedSales) {
       for (const item of sale.items) {
-        // price es UNITARIO: el revenue de la línea es qty × price
+        // price es el total de la línea (ver src/lib/ventas/importe.ts)
         const ex = productAgg.get(item.name)
         if (ex) {
           ex.qty += item.qty
-          ex.revenue += item.qty * item.price
+          ex.revenue += importeLinea(item.price)
         } else {
-          productAgg.set(item.name, { qty: item.qty, revenue: item.qty * item.price })
+          productAgg.set(item.name, { qty: item.qty, revenue: importeLinea(item.price) })
         }
       }
     }

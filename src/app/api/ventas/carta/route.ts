@@ -4,6 +4,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
 import { costRecipes } from '@/lib/recipes/recipe-cost'
 import { fetchFudoExpenses } from '@/lib/fudo/expenses'
+import { crearVentasNetas, importeLinea } from '@/lib/ventas/importe'
+import { cargarGrupoPorProveedorFudo, desglosarCompras, type ComprasDesglose } from '@/lib/compras/mercaderia'
 
 // ---------------------------------------------------------------------------
 // GET /api/ventas/carta?days=30
@@ -12,7 +14,8 @@ import { fetchFudoExpenses } from '@/lib/fudo/expenses'
 //
 // Por plato (menu_items con receta y producto Fudo):
 //   units, revenue, avg_price (ignora filas con price nulo/0 para el precio,
-//   pero cuenta sus unidades), cost_per_portion (receta canonicalizada con
+//   pero cuenta sus unidades; price es el TOTAL de la línea, ver
+//   src/lib/ventas/importe.ts), cost_per_portion (receta canonicalizada con
 //   expansión nivel-2 de intermedios — ver src/lib/recipes/recipe-cost.ts),
 //   margin_unit, margin_pct, food_cost_pct.
 //
@@ -21,11 +24,16 @@ import { fetchFudoExpenses } from '@/lib/fudo/expenses'
 //   · perro (ninguna).
 //
 // Resumen global:
-//   revenue_total  = TODAS las ventas del período (con o sin receta)
+//   revenue_total  = TODAS las ventas del período a precio de carta (Σ líneas)
+//   ventas_netas   = lo cobrado: Σ sale_total de cada ticket (con descuentos)
 //   cmv_teorico    = Σ (cost × units) de los platos costeados
-//   food_cost_teorico_pct = cmv_teorico / revenue de los costeados
-//   compras_total  = Σ stock_receipts.cost_total del período
-//   food_cost_real_pct    = compras_total / revenue_total
+//   food_cost_teorico_pct = cmv_teorico / (revenue de los costeados × ventas_netas/revenue_total)
+//                    (se lleva a neto con el descuento promedio del período,
+//                    para que sea comparable con el real)
+//   compras_total  = gastos de Fudo de proveedores de mercadería o sin rubro
+//                    (ver src/lib/compras/mercaderia.ts); compras_desglose
+//                    muestra también descartables y otros gastos, que no entran
+//   food_cost_real_pct    = compras_total / ventas_netas
 //   coverage_pct   = revenue costeado / revenue_total
 //
 // Nada estimado: platos sin precio o sin costo CONFIABLE (compra/manual/
@@ -64,6 +72,8 @@ export type CartaPayload = {
     cmv_teorico: number
     food_cost_teorico_pct: number | null
     compras_total: number
+    compras_desglose: ComprasDesglose | null
+    ventas_netas: number
     food_cost_real_pct: number | null
     coverage_pct: number | null
   }
@@ -134,43 +144,52 @@ export async function GET(request: NextRequest) {
       .not('fudo_product_id', 'is', null)
     if (miError) throw new Error(miError.message)
 
-    type SaleRow = { fudo_product_id: string | null; quantity: number; price: number | null }
+    type SaleRow = {
+      fudo_ticket_id: string | null
+      fudo_product_id: string | null
+      quantity: number
+      price: number | null
+      sale_total: number | null
+    }
 
     // 2. En paralelo: costos de recetas + TODAS las ventas del período + compras
     //    reales del módulo de gastos de Fudo (stock_receipts está vacía; los
     //    gastos de Fudo tienen el histórico real de compras). Best-effort: si
     //    Fudo falla, compras=0 y el food cost real queda null — no rompe la carta.
     const recipeIds = [...new Set((menuItems ?? []).map(mi => mi.recipe_id as string))]
-    const [recipeCosts, sales, expenses] = await Promise.all([
+    const [recipeCosts, sales, expenses, grupoPorProveedor] = await Promise.all([
       costRecipes(admin, recipeIds),
       fetchAll<SaleRow>((from, to) =>
         admin
           .from('fudo_sales')
-          .select('fudo_product_id, quantity, price:raw_payload->price')
+          .select('fudo_ticket_id, fudo_product_id, quantity, price:raw_payload->price, sale_total:raw_payload->sale_total')
           .gte('sold_at', sinceUTC)
           .order('id', { ascending: true })
           .range(from, to) as never,
       ),
-      fetchFudoExpenses(sinceUTC).catch(() => [] as { date: string; amount: number }[]),
+      fetchFudoExpenses(sinceUTC).catch(() => null),
+      cargarGrupoPorProveedorFudo(admin).catch(() => new Map()),
     ])
 
     // 3. Ventas por producto Fudo + revenue total del período (todo lo vendido)
     type ProductAgg = { units: number; revenue: number; pricedUnits: number; pricedRevenue: number }
     const byProduct = new Map<string, ProductAgg>()
     let revenueTotal = 0
+    const netas = crearVentasNetas()
     for (const s of sales) {
       const qty = Number(s.quantity ?? 0)
-      const price = s.price != null ? Number(s.price) : null
-      const rowRevenue = price != null && price > 0 ? qty * price : 0
+      // price es el TOTAL de la línea (no el unitario)
+      const rowRevenue = importeLinea(s.price)
       revenueTotal += rowRevenue
+      netas.agregar(s.fudo_ticket_id, s.price, s.sale_total)
       if (!s.fudo_product_id) continue
       const agg = byProduct.get(s.fudo_product_id) ?? { units: 0, revenue: 0, pricedUnits: 0, pricedRevenue: 0 }
       // OJO: price puede venir 0/null en modificadores — se ignoran para el
       // precio promedio, pero sus unidades cuentan.
       agg.units += qty
-      if (price != null && price > 0) {
+      if (rowRevenue > 0) {
         agg.pricedUnits += qty
-        agg.pricedRevenue += qty * price
+        agg.pricedRevenue += rowRevenue
       }
       agg.revenue += rowRevenue
       byProduct.set(s.fudo_product_id, agg)
@@ -234,7 +253,13 @@ export async function GET(request: NextRequest) {
     // 6. Resumen global
     const revenueCosteado = dishes.reduce((sum, d) => sum + d.revenue, 0)
     const cmvTeorico = dishes.reduce((sum, d) => sum + d.cost_per_portion * d.units, 0)
-    const comprasTotal = expenses.reduce((sum, e) => sum + Number(e.amount ?? 0), 0)
+    const desglose = expenses ? desglosarCompras(expenses, grupoPorProveedor) : null
+    const comprasTotal = desglose?.paraFoodCost ?? 0
+    const ventasNetas = netas.total()
+    // Descuento promedio del período: lleva el teórico (a precio de carta) a
+    // neto, igual que el real
+    const factorNeto = revenueTotal > 0 ? Math.min(1, ventasNetas / revenueTotal) : 1
+    const revenueCosteadoNeto = revenueCosteado * factorNeto
 
     const payload: CartaPayload = {
       days,
@@ -247,9 +272,12 @@ export async function GET(request: NextRequest) {
         revenue_total: Math.round(revenueTotal),
         revenue_costeado: Math.round(revenueCosteado),
         cmv_teorico: Math.round(cmvTeorico),
-        food_cost_teorico_pct: revenueCosteado > 0 ? Math.round((cmvTeorico / revenueCosteado) * 1000) / 10 : null,
+        food_cost_teorico_pct: revenueCosteadoNeto > 0 ? Math.round((cmvTeorico / revenueCosteadoNeto) * 1000) / 10 : null,
         compras_total: Math.round(comprasTotal),
-        food_cost_real_pct: revenueTotal > 0 ? Math.round((comprasTotal / revenueTotal) * 1000) / 10 : null,
+        compras_desglose: desglose,
+        ventas_netas: Math.round(ventasNetas),
+        // Sin gastos de Fudo (falló la lectura) no hay real: null, no 0 %
+        food_cost_real_pct: desglose && ventasNetas > 0 ? Math.round((comprasTotal / ventasNetas) * 1000) / 10 : null,
         coverage_pct: revenueTotal > 0 ? Math.round((revenueCosteado / revenueTotal) * 1000) / 10 : null,
       },
     }
