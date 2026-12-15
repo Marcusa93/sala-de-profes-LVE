@@ -7,7 +7,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
-import type { VentaStaff } from '@/lib/tienda/tipos'
+import type { RespuestaVentasStaff, VentaStaff } from '@/lib/tienda/tipos'
+import { CargarEnFudo } from './CargarEnFudo'
 import {
   ESTADO_UI, fmtFechaHora, fmtPesos, fmtRelativo, linkMapa, linkTelefono, linkWhatsAppCliente, mensajeCliente, textoParaEnvio, unidades,
 } from './formato'
@@ -31,6 +32,9 @@ type Props = {
     motivo: string | null,
     seguimientoUrl?: string | null,
   ) => Promise<boolean>
+  /** Producto de Fudo de cada producto web (para «Cargala en Fudo»). */
+  productosFudo: RespuestaVentasStaff['productos_fudo']
+  onCargadaFudo: (venta: VentaStaff, cargada: boolean) => Promise<boolean>
 }
 
 const SEIS_HORAS = 6 * 60 * 60 * 1000
@@ -64,7 +68,7 @@ function loQueVeElCliente(v: VentaStaff): { titulo: string; detalle: string } {
   }
 }
 
-export function VentaCard({ venta, esManager, ahora, onAccion }: Props) {
+export function VentaCard({ venta, esManager, ahora, onAccion, productosFudo, onCargadaFudo }: Props) {
   const [confirmando, setConfirmando] = useState<AccionVenta | null>(null)
   const [motivo, setMotivo] = useState('')
   const [seguimiento, setSeguimiento] = useState('')
@@ -129,7 +133,7 @@ export function VentaCard({ venta, esManager, ahora, onAccion }: Props) {
       : `¿Le entregaste ${bolsas === 1 ? 'el pedido' : `los ${bolsas} productos`} a ${venta.cliente_nombre}? Pedile el código ${venta.codigo}.`,
     cancelado:
       venta.estado === 'pagado' || venta.estado === 'listo' || venta.estado === 'en_camino'
-        ? 'Esta venta ya está pagada: si la cancelás, hay que devolver la transferencia. ¿Por qué se cancela?'
+        ? `Esta venta ya está pagada: si la cancelás, hay que devolver la transferencia${venta.fudo?.cargada_at ? ' y anularla también en Fudo' : ''}. ¿Por qué se cancela?`
         : '¿Cancelamos este pedido? El cliente lo va a ver cancelado en su ticket.',
   }
 
@@ -294,6 +298,8 @@ export function VentaCard({ venta, esManager, ahora, onAccion }: Props) {
           <span className="min-w-0 break-words">{venta.nota}</span>
         </p>
       )}
+
+      <CargarEnFudo venta={venta} productosFudo={productosFudo} esManager={esManager} onCargada={onCargadaFudo} />
 
       {/* Vencimiento y recorrido */}
       <div className="mt-2 space-y-1 px-4 text-[11px]">

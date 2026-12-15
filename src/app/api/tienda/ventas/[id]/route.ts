@@ -7,8 +7,8 @@ import { avisarCliente } from '@/lib/tienda/emails'
 import { detalleError } from '@/lib/tienda/respuestas'
 import type { EstadoVenta, TiendaVentaRow } from '@/lib/tienda/tipos'
 import { esUuid } from '@/lib/tienda/validar'
-import { moverStockVenta } from '@/lib/tienda/fudo-stock'
-import { aVentaStaff, cargarVenta, COLUMNAS_VENTA, nombresDePerfiles, pesos } from '@/lib/tienda/ventas'
+import { faltaCargadaEnFudo, moverStockVenta } from '@/lib/tienda/fudo-stock'
+import { aVentaStaff, cargarVenta, COLUMNAS_VENTA, nombresDePerfiles, perfilesDeVenta, pesos } from '@/lib/tienda/ventas'
 
 // ---------------------------------------------------------------------------
 // PATCH /api/tienda/ventas/[id]   body: { estado, motivo? }
@@ -26,6 +26,8 @@ import { aVentaStaff, cargarVenta, COLUMNAS_VENTA, nombresDePerfiles, pesos } fr
 //   cancelado      → pagado      (SOLO si se canceló por vencida: el cliente
 //                                 pagó a tiempo pero el comprobante se vio tarde)
 // 'pagado' y 'cancelado': socio o encargado. 'listo', 'en_camino' y 'retirado': también barista.
+// PATCH body: { fudo_cargada: boolean } → «Ya la cargué en Fudo» (cualquiera de los
+// tres roles) o deshacerlo (socio o encargado). No cambia el estado.
 // GET devuelve una venta (para la etiqueta imprimible).
 // Al pasar una vencida a 'pagado' se limpian cancelado_at/_por y el motivo,
 // para que el ticket y /tienda la vean como una pagada más; lo que tenía queda
@@ -85,11 +87,61 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const cargada = await cargarVenta(admin, { id })
     if (!cargada) return NextResponse.json({ error: 'Venta no encontrada' }, { status: 404 })
     const v = cargada.venta
-    const nombres = await nombresDePerfiles(admin, [v.pagado_por, v.retirado_por, v.cancelado_por, v.enviado_por ?? null, v.listo_por ?? null])
+    const nombres = await nombresDePerfiles(admin, perfilesDeVenta(v))
     return NextResponse.json({ venta: aVentaStaff(v, cargada.items, nombres) })
   } catch (err) {
     console.error('[tienda] GET /api/tienda/ventas/[id]:', detalleError(err))
     return NextResponse.json({ error: 'No se pudo leer la venta' }, { status: 500 })
+  }
+}
+
+/** «Ya la cargué en Fudo» (o deshacerlo). Condicionado a lo que había, para no pisar a otro. */
+async function marcarCargadaEnFudo(id: string, cargada: boolean, user: { id: string; role: string }) {
+  if (!cargada && !isManagerOrAbove(user.role)) {
+    return NextResponse.json({ error: 'Solo un encargado o un socio puede deshacerlo' }, { status: 403 })
+  }
+  try {
+    const admin = tiendaAdmin()
+    let upd = admin
+      .from('tienda_ventas')
+      .update(
+        cargada
+          ? { fudo_cargada_at: new Date().toISOString(), fudo_cargada_por: user.id }
+          : { fudo_cargada_at: null, fudo_cargada_por: null },
+      )
+      .eq('id', id)
+      .not('pagado_at', 'is', null)
+      .neq('estado', 'cancelado')
+    upd = cargada ? upd.is('fudo_cargada_at', null) : upd.not('fudo_cargada_at', 'is', null)
+    const { data, error } = await upd.select('codigo, total').maybeSingle()
+    if (error) throw error
+    if (!data) {
+      return NextResponse.json({ error: 'La venta cambió recién (o no está cobrada). Actualizá la lista.' }, { status: 409 })
+    }
+    const venta = data as { codigo: string; total: number | string }
+    const userName = (await nombresDePerfiles(admin, [user.id])).get(user.id) ?? null
+    void logAudit(admin, {
+      userId: user.id,
+      userName,
+      action: cargada ? 'tienda_venta_cargada_fudo' : 'tienda_venta_descargada_fudo',
+      module: 'tienda',
+      entityType: 'tienda_venta',
+      entityId: id,
+      description: cargada
+        ? `Marcó la venta web ${venta.codigo} (${pesos(Number(venta.total))}) como cargada en Fudo`
+        : `Marcó la venta web ${venta.codigo} como NO cargada en Fudo`,
+      metadata: { codigo: venta.codigo },
+    })
+    return NextResponse.json({ ok: true })
+  } catch (err) {
+    if (faltaCargadaEnFudo(err) || (err as { code?: string }).code === 'PGRST204') {
+      return NextResponse.json(
+        { error: 'Falta correr la migración 20261227_tienda_venta_en_fudo.sql', migracion_pendiente: true },
+        { status: 503 },
+      )
+    }
+    console.error('[tienda] marcar cargada en Fudo:', detalleError(err))
+    return NextResponse.json({ error: 'No se pudo guardar' }, { status: 500 })
   }
 }
 
@@ -102,8 +154,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!esUuid(id)) return NextResponse.json({ error: 'Venta inválida' }, { status: 400 })
 
   const body = (await request.json().catch(() => null)) as
-    | { estado?: unknown; motivo?: unknown; seguimiento_url?: unknown }
+    | { estado?: unknown; motivo?: unknown; seguimiento_url?: unknown; fudo_cargada?: unknown }
     | null
+  if (body && typeof body.fudo_cargada === 'boolean') return marcarCargadaEnFudo(id, body.fudo_cargada, user)
   if (!body || !esDestino(body.estado)) {
     return NextResponse.json({ error: 'Estado inválido' }, { status: 400 })
   }
@@ -196,7 +249,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       )
     }
 
-    // Stock de Fudo: sale al cobrarse y vuelve si se cancela una venta ya cobrada.
+    // Stock de Fudo: lo baja Fudo al cargar la venta a mano. Solo sin la migración
+    // 20261227 lo descuenta la app al cobrar; lo que haya descontado vuelve al cancelar.
     if (destino === 'pagado') await moverStockVenta(admin, id, 'descontar')
     else if (destino === 'cancelado' && actual.estado !== 'pendiente_pago') await moverStockVenta(admin, id, 'devolver')
 
@@ -229,13 +283,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     if (!cargada) return NextResponse.json({ ok: true })
     const v = cargada.venta
-    const nombres = await nombresDePerfiles(admin, [
-      v.pagado_por,
-      v.retirado_por,
-      v.cancelado_por,
-      v.enviado_por ?? null,
-      v.listo_por ?? null,
-    ])
+    const nombres = await nombresDePerfiles(admin, perfilesDeVenta(v))
     return NextResponse.json({ ok: true, venta: aVentaStaff(v, cargada.items, nombres) })
   } catch (err) {
     if (faltaMigracion(err)) {

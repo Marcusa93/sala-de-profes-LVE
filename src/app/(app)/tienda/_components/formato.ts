@@ -114,6 +114,14 @@ export function textoParaEnvio(v: {
     .join('\n')
 }
 
+/** Comentario para la venta en Fudo: código web y molienda ("WEB-SF-0042 · Molido para espresso"). Fudo acepta 255 letras. */
+export function comentarioFudo(v: { codigo: string; items: Array<{ cantidad: number; nombre: string; detalle: string | null }> }): string {
+  const detalles = v.items
+    .filter((it) => it.detalle)
+    .map((it) => (v.items.length > 1 ? `${it.cantidad} × ${it.nombre}: ${it.detalle}` : it.detalle))
+  return [v.codigo, ...detalles].join(' · ').slice(0, 255)
+}
+
 /** Link a Google Maps con la dirección (para ver dónde queda antes de pedir el envío). */
 export function linkMapa(direccion: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${direccion}, Tucumán`)}`

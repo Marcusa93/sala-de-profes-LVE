@@ -762,7 +762,7 @@ function VinculoFudo({
               {mostrado ? `${fmtPesos(mostrado.precio)} · ${mostrado.stock === null ? 'Fudo no controla su stock' : `Stock: ${mostrado.stock}`}` : 'Se actualiza al guardar.'}
             </p>
             <p className="mt-1 text-[11px] text-[#7d6c64]">
-              La web usa este precio y este stock. Cada venta web cobrada se descuenta en Fudo.
+              La web usa este precio y este stock. Cada venta web cobrada se carga a mano en Fudo, que baja el stock.
             </p>
           </div>
           <button type="button" onClick={() => onElegir(null)} className="h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-[#b23121]">

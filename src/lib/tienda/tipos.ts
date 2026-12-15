@@ -416,6 +416,12 @@ export type TiendaVentaRow = {
   listo_por?: string | null
   retiro_franja?: string | null
   entrega_distancia_km?: Numerico | null
+  // 20261212_tienda_stock_fudo.sql
+  stock_descontado_at?: string | null
+  stock_devuelto_at?: string | null
+  // 20261227_tienda_venta_en_fudo.sql
+  fudo_cargada_at?: string | null
+  fudo_cargada_por?: string | null
 }
 
 export type TiendaVentaItemRow = {
@@ -479,15 +485,34 @@ export type VentaStaff = {
   listo_at: string | null
   listo_por_nombre: string | null
   entrega_distancia_km: number | null
+  /** Carga a mano en Fudo. null si todavía no se cobró o falta la migración 20261227. */
+  fudo: VentaEnFudo | null
 }
 
-/** GET /api/tienda/ventas */
+/** En qué anda la carga a mano de una venta cobrada en la caja de Fudo. */
+export type VentaEnFudo = {
+  /** Cobrada, no cancelada y nadie marcó «Ya la cargué». */
+  por_cargar: boolean
+  cargada_at: string | null
+  cargada_por_nombre: string | null
+  /** La app ya le bajó el stock en Fudo (ventas anteriores a este cambio): al cargarla baja otra vez. */
+  stock_ya_descontado: boolean
+}
+
+/** GET /api/tienda/ventas (?estado=… o ?fudo=sin_cargar) */
 export type RespuestaVentasStaff = {
   ventas: VentaStaff[]
+  /** Ventas cobradas que nadie cargó todavía en Fudo (0 si falta la migración 20261227). */
+  sin_cargar_fudo: number
+  /** Producto de Fudo de cada producto de la web, para las ventas por cargar. */
+  productos_fudo: Record<string, { id: string; nombre: string | null }>
   conteos: Record<EstadoVenta, number>
   /** Resumen del día (hora argentina): pedidos hechos hoy y lo cobrado hoy. */
   hoy: { pedidos: number; cobrado: number; cobrado_mp: number }
 }
+
+/** PATCH /api/tienda/ventas/[id]: marcar (o desmarcar) «Ya la cargué en Fudo». */
+export type CargadaEnFudoBody = { fudo_cargada: boolean }
 
 /** PATCH /api/tienda/ventas/[id] */
 export type CambioEstadoBody = {

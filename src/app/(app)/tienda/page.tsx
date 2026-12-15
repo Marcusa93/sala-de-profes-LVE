@@ -7,6 +7,8 @@
 // el comprobante por WhatsApp un encargado/socio la marca pagada → cuando el
 // cliente la retira, cualquiera del equipo (barista incluido) la marca
 // entregada. El ticket del cliente en la web se actualiza solo.
+// Cada venta cobrada se carga a mano en Fudo: el cuadro «Cargala en Fudo» trae
+// los datos y arriba se avisa cuántas faltan cargar.
 // Socio, encargado y barista. Ajustes: solo socio y encargado; los datos de
 // cobro (alias, CBU, titular, banco, CUIT y WhatsApp), solo socio.
 // ---------------------------------------------------------------------------
@@ -14,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 import useSWR, { mutate as mutateSWR } from 'swr'
 import { toast } from 'sonner'
-import { Lock, Settings2, ShoppingBag, Tag, AlertTriangle, RefreshCw, Search, BarChart3, Package, ExternalLink, ClipboardList } from 'lucide-react'
+import { Lock, Settings2, ShoppingBag, Tag, AlertTriangle, RefreshCw, Search, BarChart3, Package, ExternalLink, ClipboardList, ReceiptText } from 'lucide-react'
 import { playSchoolBell } from '@/lib/sounds'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { isManagerOrAbove } from '@/lib/roles'
@@ -170,6 +172,8 @@ export default function TiendaPage() {
     setPanel(p)
   }
   const [busqueda, setBusqueda] = useState('')
+  // Cobradas que faltan cargar en Fudo, en cualquier estado.
+  const [verSinCargar, setVerSinCargar] = useState(false)
   const ahora = useAhora()
 
   const puedeVer = ROLES_TIENDA.has(profile?.role ?? '')
@@ -178,7 +182,7 @@ export default function TiendaPage() {
   const tab: EstadoVenta = tabElegida ?? (esManager ? 'pendiente_pago' : 'pagado')
 
   const { data, error, isLoading, isValidating, mutate } = useSWR<RespuestaVentasStaff>(
-    puedeVer ? `/api/tienda/ventas?estado=${tab}` : null,
+    puedeVer ? `/api/tienda/ventas?${verSinCargar ? 'fudo=sin_cargar' : `estado=${tab}`}` : null,
     apiFetcher,
     { refreshInterval: 30_000 },
   )
@@ -203,9 +207,36 @@ export default function TiendaPage() {
       }
       successToast(MENSAJE_OK[a], `${venta.codigo} · ${fmtPesos(venta.total)}`)
       void mutate()
+      // Recién cobrada: se abre el cuadro con los datos para cargarla en Fudo.
+      if (a === 'pagado' && (json as { venta?: VentaStaff }).venta?.fudo?.por_cargar) {
+        setBusqueda('')
+        setVerSinCargar(true)
+      }
       return true
     } catch (err) {
       errorToast(`No se pudo actualizar ${venta.codigo}`, err)
+      return false
+    }
+  }
+
+  async function marcarCargadaFudo(venta: VentaStaff, cargada: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(`/api/tienda/ventas/${venta.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fudo_cargada: cargada }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        errorToast(`No se pudo guardar ${venta.codigo}`, json.error ?? `Error ${res.status}`)
+        if (res.status === 409) void mutate()
+        return false
+      }
+      successToast(cargada ? 'Cargada en Fudo' : 'Vuelve a «Faltan cargar en Fudo»', venta.codigo)
+      await mutate()
+      return true
+    } catch (err) {
+      errorToast(`No se pudo guardar ${venta.codigo}`, err)
       return false
     }
   }
@@ -251,6 +282,7 @@ export default function TiendaPage() {
   )
   const conteos = data?.conteos
   const hoy = data?.hoy
+  const sinCargar = data?.sin_cargar_fudo ?? 0
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-28">
@@ -353,11 +385,32 @@ export default function TiendaPage() {
 
       <AgotadosTienda />
 
+      {(sinCargar > 0 || verSinCargar) && (
+        <button
+          type="button"
+          onClick={() => setVerSinCargar((v) => !v)}
+          aria-pressed={verSinCargar}
+          className={`flex min-h-12 w-full items-center gap-2 rounded-2xl px-3 py-2 text-left ring-1 active:scale-[0.99] ${
+            verSinCargar ? 'bg-[#9a6418] text-white ring-[#9a6418]' : 'bg-[#fdf6ec] text-[#9a6418] ring-[#d4943a]/30'
+          }`}
+        >
+          <ReceiptText className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 text-xs font-semibold">
+            {sinCargar === 0
+              ? 'No falta cargar ninguna venta en Fudo'
+              : sinCargar === 1
+                ? 'Falta cargar 1 venta cobrada en Fudo'
+                : `Faltan cargar ${sinCargar} ventas cobradas en Fudo`}
+          </span>
+          <span className="shrink-0 text-xs font-semibold underline">{verSinCargar ? 'Volver' : 'Ver'}</span>
+        </button>
+      )}
+
       {/* Pestañas */}
       <div role="tablist" aria-label="Estado de las ventas" className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1">
         {TABS.map((t, i) => {
           const n = conteos?.[t.key]
-          const activa = t.key === tab
+          const activa = !verSinCargar && t.key === tab
           return (
             <span key={t.key} role="presentation" className="flex shrink-0 items-center gap-1">
             {i > 0 && i < 5 && <span aria-hidden className="text-xs text-[#c9c2b8]">{i === 3 ? 'o' : '›'}</span>}
@@ -367,7 +420,10 @@ export default function TiendaPage() {
               role="tab"
               aria-selected={activa}
               aria-controls="tienda-lista"
-              onClick={() => setTab(t.key)}
+              onClick={() => {
+                setTab(t.key)
+                setVerSinCargar(false)
+              }}
               className={`min-h-11 shrink-0 ${activa ? 'pill pill-active' : 'pill pill-inactive'}`}
             >
               {t.label}
@@ -387,7 +443,11 @@ export default function TiendaPage() {
       </div>
 
       <div className="flex items-start justify-between gap-3">
-        <p className="text-xs text-[#7d6c64]">{tabActual.ayuda}</p>
+        <p className="text-xs text-[#7d6c64]">
+          {verSinCargar
+            ? 'Cobradas que todavía no están en Fudo. Cargá cada una en la caja con estos datos y tocá "Ya la cargué". Fudo baja el stock solo.'
+            : tabActual.ayuda}
+        </p>
         <button
           type="button"
           onClick={() => void mutate()}
@@ -425,13 +485,26 @@ export default function TiendaPage() {
           <EmptyState
             icon={ShoppingBag}
             title="Nada por acá"
-            description={filtro ? `Ninguna venta de "${tabActual.label}" coincide con "${busqueda.trim()}".` : tabActual.vacio}
+            description={
+              filtro
+                ? `Ninguna venta de "${verSinCargar ? 'Faltan cargar en Fudo' : tabActual.label}" coincide con "${busqueda.trim()}".`
+                : verSinCargar
+                  ? 'Todas las ventas cobradas ya están en Fudo.'
+                  : tabActual.vacio
+            }
           />
         ) : (
           <StaggerList className="space-y-3">
             {ventas.map((v) => (
               <StaggerItem key={v.id}>
-                <VentaCard venta={v} esManager={esManager} ahora={ahora} onAccion={accion} />
+                <VentaCard
+                  venta={v}
+                  esManager={esManager}
+                  ahora={ahora}
+                  onAccion={accion}
+                  productosFudo={data?.productos_fudo ?? {}}
+                  onCargadaFudo={marcarCargadaFudo}
+                />
               </StaggerItem>
             ))}
           </StaggerList>

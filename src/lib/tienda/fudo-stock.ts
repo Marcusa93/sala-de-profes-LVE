@@ -14,11 +14,14 @@ import type { TiendaProductoRow } from './tipos'
 //     el catálogo, porque tienda_crear_venta_v2 calcula con el precio guardado);
 //   - el STOCK es el de Fudo: sin stock, la web lo muestra agotado y no se
 //     puede pedir más de lo que hay;
-//   - cuando una venta se PAGA se descuenta en Fudo (delta: si Fudo vendió en
-//     la barra mientras tanto, no se pisa) y si una venta pagada se CANCELA,
-//     se devuelve.
+//   - una venta cobrada se CARGA A MANO en la caja de Fudo (su API no deja crear
+//     ventas) y ahí Fudo baja el stock solo: la app no lo toca. Mientras nadie
+//     la cargó, la web resta esas unidades para no venderlas dos veces.
+// Sin la migración 20261227 sigue lo de antes: se descuenta al PAGARSE (delta:
+// si Fudo vendió en la barra mientras tanto, no se pisa). Lo que la app haya
+// descontado vuelve si la venta se CANCELA.
 // Fudo es la fuente de verdad. Si Fudo no responde, la web sigue con lo último
-// guardado y el descuento fallido avisa al equipo para hacerlo a mano.
+// guardado.
 // ---------------------------------------------------------------------------
 
 export type ProductoFudo = {
@@ -79,6 +82,63 @@ export async function buscarProductosFudo(texto: string): Promise<ProductoFudo[]
     }))
 }
 
+/** ¿El error es porque falta la columna de la migración 20261227? */
+export function faltaCargadaEnFudo(err: unknown): boolean {
+  return Boolean(err) && typeof err === 'object' && (err as { code?: unknown }).code === '42703'
+}
+
+/**
+ * Unidades de cada producto web ya cobradas y que nadie cargó todavía en Fudo:
+ * el stock de Fudo todavía las cuenta, pero ya tienen dueño. Las que descontó
+ * la app (ventas anteriores a la carga a mano) ya no están en ese stock.
+ */
+export async function unidadesSinCargar(admin: TiendaDb): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  const { data, error } = await admin
+    .from('tienda_ventas')
+    .select('id, tienda_venta_items(producto_id, cantidad)')
+    .not('pagado_at', 'is', null)
+    .neq('estado', 'cancelado')
+    .is('fudo_cargada_at', null)
+    .is('stock_descontado_at', null)
+    .limit(1000)
+  if (error) {
+    if (!faltaCargadaEnFudo(error)) console.error('[tienda] no se pudo leer lo que falta cargar en Fudo:', detalleError(error))
+    return out
+  }
+  for (const v of (data ?? []) as Array<{ tienda_venta_items: Array<{ producto_id: string | null; cantidad: number }> | null }>) {
+    for (const it of v.tienda_venta_items ?? []) {
+      if (it.producto_id) out.set(it.producto_id, (out.get(it.producto_id) ?? 0) + Number(it.cantidad))
+    }
+  }
+  return out
+}
+
+/** Id y nombre en Fudo de cada producto web vinculado (para el cuadro «Cargala en Fudo»). */
+export async function productosEnFudo(
+  admin: TiendaDb,
+  productoIds: Array<string | null>,
+): Promise<Record<string, { id: string; nombre: string | null }>> {
+  const ids = [...new Set(productoIds.filter((x): x is string => Boolean(x)))]
+  if (ids.length === 0) return {}
+  const { data } = await admin.from('tienda_productos').select('id, fudo_product_id').in('id', ids)
+  const vinculados = ((data ?? []) as Array<{ id: string; fudo_product_id: string | null }>).filter((p) => p.fudo_product_id)
+  return Object.fromEntries(
+    await Promise.all(
+      vinculados.map(async (p) => {
+        const fudoId = p.fudo_product_id as string
+        return [p.id, { id: fudoId, nombre: (await leerProductoFudo(fudoId))?.nombre || null }] as const
+      }),
+    ),
+  )
+}
+
+/** ¿Las ventas se cargan a mano en Fudo? Sí, desde que corrió la migración 20261227. */
+async function seCargaAMano(admin: TiendaDb, ventaId: string): Promise<boolean> {
+  const { error } = await admin.from('tienda_ventas').select('fudo_cargada_at').eq('id', ventaId).maybeSingle()
+  return !faltaCargadaEnFudo(error)
+}
+
 /**
  * Pone al día precio y disponibilidad de los productos vinculados a Fudo.
  * Devuelve las filas con los valores de Fudo y, si cambió el precio, lo guarda
@@ -86,6 +146,7 @@ export async function buscarProductosFudo(texto: string): Promise<ProductoFudo[]
  * si Fudo no responde, quedan los valores guardados.
  */
 export async function aplicarFudo(admin: TiendaDb, filas: TiendaProductoRow[]): Promise<TiendaProductoRow[]> {
+  const sinCargar = filas.some((f) => f.fudo_product_id) ? await unidadesSinCargar(admin) : new Map<string, number>()
   return Promise.all(
     filas.map(async (f) => {
       if (!f.fudo_product_id) return f
@@ -96,8 +157,9 @@ export async function aplicarFudo(admin: TiendaDb, filas: TiendaProductoRow[]): 
         const { error } = await admin.from('tienda_productos').update({ precio: p.precio }).eq('id', f.id)
         if (error) console.error('[tienda] no se pudo copiar el precio de Fudo:', detalleError(error))
       }
-      const sinStock = p.stock !== null && p.stock < 1
-      const tope = p.stock !== null ? Math.max(0, Math.floor(p.stock)) : null
+      const hay = p.stock !== null ? p.stock - (sinCargar.get(f.id) ?? 0) : null
+      const sinStock = hay !== null && hay < 1
+      const tope = hay !== null ? Math.max(0, Math.floor(hay)) : null
       return {
         ...f,
         precio: p.precio,
@@ -119,13 +181,16 @@ export async function faltaStockFudo(
 ): Promise<string | null> {
   const ids = [...new Set(items.map((i) => i.producto_id))]
   if (ids.length === 0) return null
-  const { data } = await admin.from('tienda_productos').select('id, nombre, fudo_product_id').in('id', ids)
+  const [{ data }, sinCargar] = await Promise.all([
+    admin.from('tienda_productos').select('id, nombre, fudo_product_id').in('id', ids),
+    unidadesSinCargar(admin),
+  ])
   for (const prod of (data ?? []) as Array<{ id: string; nombre: string; fudo_product_id: string | null }>) {
     if (!prod.fudo_product_id) continue
     const p = await leerProductoFudo(prod.fudo_product_id, { fresco: true })
     if (!p || p.stock === null) continue
     const pedido = items.filter((i) => i.producto_id === prod.id).reduce((a, i) => a + i.cantidad, 0)
-    const hay = Math.max(0, Math.floor(p.stock))
+    const hay = Math.max(0, Math.floor(p.stock - (sinCargar.get(prod.id) ?? 0)))
     if (pedido > hay) {
       return hay === 0
         ? `Se nos terminó ${prod.nombre}. Probá más tarde o en la otra sucursal.`
@@ -136,13 +201,15 @@ export async function faltaStockFudo(
 }
 
 /**
- * Mueve en Fudo el stock de una venta: 'descontar' al pagarse, 'devolver' si
- * se cancela ya pagada. Idempotente: cada movimiento se marca en la venta
+ * Mueve en Fudo el stock de una venta: 'descontar' al pagarse (solo si todavía
+ * no se cargan a mano, ver arriba), 'devolver' si se cancela y la app lo había
+ * descontado. Idempotente: cada movimiento se marca en la venta
  * (stock_descontado_at / stock_devuelto_at) antes de tocar Fudo, así dos avisos
  * del mismo pago no descuentan dos veces. Si Fudo falla, avisa al equipo.
  */
 export async function moverStockVenta(admin: TiendaDb, ventaId: string, accion: 'descontar' | 'devolver'): Promise<void> {
   try {
+    if (accion === 'descontar' && (await seCargaAMano(admin, ventaId))) return
     const ahora = new Date().toISOString()
     let marca = admin.from('tienda_ventas').update(
       accion === 'descontar' ? { stock_descontado_at: ahora } : { stock_devuelto_at: ahora },

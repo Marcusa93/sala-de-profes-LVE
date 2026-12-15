@@ -9,10 +9,12 @@ import {
   type RespuestaVentasStaff,
   type TiendaVentaRow,
 } from '@/lib/tienda/tipos'
-import { aVentaStaff, cargarItems, COLUMNAS_VENTA, nombresDePerfiles, vencerPendientes } from '@/lib/tienda/ventas'
+import { faltaCargadaEnFudo, productosEnFudo } from '@/lib/tienda/fudo-stock'
+import { aVentaStaff, cargarItems, COLUMNAS_VENTA, nombresDePerfiles, perfilesDeVenta, vencerPendientes } from '@/lib/tienda/ventas'
 
 // ---------------------------------------------------------------------------
 // GET /api/tienda/ventas?estado=pendiente_pago|pagado|listo|en_camino|retirado|cancelado
+// GET /api/tienda/ventas?fudo=sin_cargar   (cobradas que faltan cargar en Fudo, en cualquier estado)
 // ---------------------------------------------------------------------------
 // Ventas de la tienda web para la pantalla /tienda. Socio, encargado y
 // barista. Incluye teléfono y email del cliente (es para el equipo), los
@@ -39,7 +41,9 @@ export async function GET(request: Request) {
   const auth = await requireRolActivo(['socio', 'encargado', 'barista'])
   if (auth.response) return auth.response
 
-  const estadoParam = new URL(request.url).searchParams.get('estado')
+  const params = new URL(request.url).searchParams
+  const soloSinCargar = params.get('fudo') === 'sin_cargar'
+  const estadoParam = params.get('estado')
   if (estadoParam !== null && !esEstadoVenta(estadoParam)) {
     return NextResponse.json({ error: 'Estado inválido' }, { status: 400 })
   }
@@ -51,29 +55,36 @@ export async function GET(request: Request) {
 
     let q = admin.from('tienda_ventas').select(COLUMNAS_VENTA).order('created_at', { ascending: false }).limit(LIMITE)
     if (estado) q = q.eq('estado', estado)
+    if (soloSinCargar) q = q.not('pagado_at', 'is', null).neq('estado', 'cancelado').is('fudo_cargada_at', null)
 
     const desde = inicioDelDia()
-    const [lista, hechasHoy, cobradasHoy, ...conteos] = await Promise.all([
+    const [lista, hechasHoy, cobradasHoy, sinCargar, ...conteos] = await Promise.all([
       q,
       admin.from('tienda_ventas').select('id', { count: 'exact', head: true }).gte('created_at', desde),
       admin.from('tienda_ventas').select('*').gte('pagado_at', desde).neq('estado', 'cancelado').limit(1000),
+      // Sin la migración 20261227 esta consulta da error y queda en 0.
+      admin.from('tienda_ventas').select('id', { count: 'exact', head: true })
+        .not('pagado_at', 'is', null).neq('estado', 'cancelado').is('fudo_cargada_at', null),
       ...ESTADOS_VENTA.map((e) =>
         admin.from('tienda_ventas').select('id', { count: 'exact', head: true }).eq('estado', e),
       ),
     ])
-    if (lista.error) throw lista.error
+    if (lista.error && !(soloSinCargar && faltaCargadaEnFudo(lista.error))) throw lista.error
 
     const filas = (lista.data ?? []) as unknown as TiendaVentaRow[]
     const [items, nombres] = await Promise.all([
       cargarItems(admin, filas.map((f) => f.id)),
-      nombresDePerfiles(
-        admin,
-        filas.flatMap((f) => [f.pagado_por, f.retirado_por, f.cancelado_por, f.enviado_por ?? null, f.listo_por ?? null]),
-      ),
+      nombresDePerfiles(admin, filas.flatMap(perfilesDeVenta)),
     ])
+    const ventas = filas.map((f) => aVentaStaff(f, items.get(f.id) ?? [], nombres))
 
     const respuesta: RespuestaVentasStaff = {
-      ventas: filas.map((f) => aVentaStaff(f, items.get(f.id) ?? [], nombres)),
+      ventas,
+      sin_cargar_fudo: sinCargar.count ?? 0,
+      productos_fudo: await productosEnFudo(
+        admin,
+        ventas.filter((v) => v.fudo?.por_cargar).flatMap((v) => v.items.map((it) => it.producto_id)),
+      ),
       conteos: Object.fromEntries(
         ESTADOS_VENTA.map((e, i) => [e, conteos[i]?.count ?? 0]),
       ) as Record<EstadoVenta, number>,

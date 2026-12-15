@@ -6,6 +6,7 @@ import type {
   TiendaConfig,
   TiendaVentaItemRow,
   TiendaVentaRow,
+  VentaEnFudo,
   VentaPublica,
   VentaStaff,
 } from './tipos'
@@ -257,7 +258,24 @@ export function aVentaStaff(
     listo_at: venta.listo_at ?? null,
     listo_por_nombre: quien(venta.listo_por ?? null),
     entrega_distancia_km: venta.entrega_distancia_km == null ? null : numero(venta.entrega_distancia_km),
+    fudo: enFudo(venta, quien),
   }
+}
+
+/** Carga a mano en Fudo. Sin cobrar, o sin la migración 20261227 (no viene la columna), null. */
+function enFudo(venta: TiendaVentaRow, quien: (id: string | null) => string | null): VentaEnFudo | null {
+  if (!venta.pagado_at || venta.fudo_cargada_at === undefined) return null
+  return {
+    por_cargar: venta.fudo_cargada_at === null && venta.estado !== 'cancelado',
+    cargada_at: venta.fudo_cargada_at,
+    cargada_por_nombre: quien(venta.fudo_cargada_por ?? null),
+    stock_ya_descontado: Boolean(venta.stock_descontado_at) && !venta.stock_devuelto_at,
+  }
+}
+
+/** Ids de los perfiles que movieron una venta (para buscar los nombres). */
+export function perfilesDeVenta(v: TiendaVentaRow): Array<string | null> {
+  return [v.pagado_por, v.retirado_por, v.cancelado_por, v.enviado_por ?? null, v.listo_por ?? null, v.fudo_cargada_por ?? null]
 }
 
 /* ------------------------------------------------------------------ */

@@ -261,13 +261,13 @@ export async function aplicarPago(admin: TiendaDb, pago: PagoMp): Promise<Result
   }
   if (!movida) return 'ya_aplicado'
 
-  // Pagada: sale del stock de Fudo (los productos vinculados).
+  // Pagada: hay que cargarla a mano en Fudo (la app baja el stock solo si falta la migración 20261227).
   await moverStockVenta(admin, venta.id, 'descontar')
 
   await auditar('tienda_venta_pagado', `Venta web ${venta.codigo} (${pesos(total)}) pagada con Mercado Pago${vencida ? ' (había vencido)' : ''}`)
   await notifyEvent(admin, 'tienda_venta_pagada', {
     title: 'Venta web pagada',
-    body: `${venta.codigo} · ${nombreDePila(venta.cliente_nombre)} · ${pesos(total)} con Mercado Pago${venta.entrega_tipo === 'envio' ? ' · con envío' : ''}. Ya se puede preparar.`,
+    body: `${venta.codigo} · ${nombreDePila(venta.cliente_nombre)} · ${pesos(total)} con Mercado Pago${venta.entrega_tipo === 'envio' ? ' · con envío' : ''}. Ya se puede preparar (y cargala en Fudo).`,
     url: '/tienda',
   }).catch(() => {})
   await avisarCliente(admin, venta.id, 'pagado')
