@@ -232,6 +232,9 @@ const ORIGEN_EN_PALABRAS: Record<string, string> = {
   iva_ventas: 'Una vez por mes se separa el IVA de las ventas facturadas en ARCA: baja la venta (que se había registrado con IVA incluido) y sube la deuda de IVA.',
   compra_arca: 'Es una factura que está en ARCA y no en Fudo. Se asienta con la cuenta que se aprendió para ese proveedor.',
   extracto: 'Es un movimiento del extracto del banco que no estaba asentado: lo confirmó una persona.',
+  cierre_caja: 'Es efectivo que se llevó de la caja de un local a la caja principal. No es un gasto: la plata cambió de lugar.',
+  deposito: 'Es efectivo que se depositó en el banco: baja la caja y sube el banco por lo mismo.',
+  traspaso: 'Es plata que pasó de una cuenta a otra (por ejemplo, entre dos bancos). No es un gasto ni una venta: cambió de lugar.',
   apertura: 'Son los saldos de todas las cuentas el día antes de empezar: el punto de partida.',
   ajuste_contador: 'Es un ajuste que cargó el contador a mano (amortizaciones, provisiones, correcciones).',
 }
@@ -346,6 +349,24 @@ export const LECCIONES: Leccion[] = [
       'Los dos se bajan en Excel. Con todos los centros de costo, el debe y el haber siempre suman lo mismo.',
     ],
     practica: { texto: 'Abrir el balance y tocar una cuenta', href: '/contable/contabilidad/sumas' },
+  },
+  {
+    id: 'movimientos-cuentas',
+    titulo: 'Movimientos entre cuentas',
+    minutos: 2,
+    para: 'operaciones',
+    parrafos: [
+      'Es para la plata que cambia de lugar: el efectivo que se lleva de un local a la caja principal, un depósito en el banco o una transferencia de un banco a otro. No es un gasto ni una venta, así que no cambia el resultado.',
+      'Se carga de dónde sale, a dónde va, cuánto y qué día. El asiento se arma solo. Conviene cargarlo en el momento: Fudo no comparte los retiros, y si no se anotan la caja del local muestra plata que ya no está.',
+      'Los gastos y los pagos a proveedores no van acá: se siguen cargando en Fudo o en Cuentas corrientes.',
+      'Si te equivocaste, se anula y se carga de nuevo. Al subir el extracto del banco, los depósitos y las transferencias cargados se concilian solos.',
+    ],
+    ejemplo: {
+      titulo: 'Se llevan $ 200.000 de Santa Fe a la caja principal',
+      renglones: [{ cuenta: 'Caja principal', debe: 200000 }, { cuenta: 'Caja Santa Fe', haber: 200000 }],
+      nota: 'Entra en la principal (debe) y sale de la del local (haber). En total, la plata es la misma.',
+    },
+    practica: { texto: 'Ver cuánto hay en cada caja y banco', href: '/contable/traspasos' },
   },
   {
     id: 'bancos',

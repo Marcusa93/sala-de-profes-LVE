@@ -61,8 +61,9 @@ export async function proponerExtracto(admin: SupabaseClient, extractoId: string
       .eq('cuenta_id', cuentaBanco)
       .gte('contable_asientos.fecha', sumarDias(fechas[0], -6))
       .lte('contable_asientos.fecha', sumarDias(fechas.at(-1)!, 6))
-    const { data: usadas } = await admin.from('contable_extracto_lineas').select('asiento_id').not('asiento_id', 'is', null)
-    const tomadas = new Set(((usadas ?? []) as { asiento_id: string }[]).map((u) => u.asiento_id))
+    // Solo las de este banco: una transferencia entre dos bancos está en los dos extractos
+    const { data: usadas } = await admin.from('contable_extracto_lineas').select('asiento_id, contable_extractos!inner(banco)').eq('contable_extractos.banco', banco).not('asiento_id', 'is', null)
+    const tomadas = new Set(((usadas ?? []) as unknown as { asiento_id: string }[]).map((u) => u.asiento_id))
     type L = { asiento_id: string; debe: number; haber: number; contable_asientos: { fecha: string; numero: number; descripcion: string; origen: string } }
     const candidatos = (lineas ?? []) as unknown as L[]
     for (const l of pendientes) {

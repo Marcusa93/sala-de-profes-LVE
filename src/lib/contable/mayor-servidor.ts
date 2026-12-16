@@ -16,7 +16,7 @@ const PAGINA = 1000
 const paraReporte = (c: Cuenta): CuentaReporte => ({ id: c.id, codigo: c.codigo, nombre: c.nombre, nivel: c.nivel, saldo_normal: c.saldo_normal, imputable: c.imputable })
 
 /** Lo que falta para que los números sean los definitivos */
-async function leerAvisos(admin: SupabaseClient, hasta: string): Promise<AvisosReporte> {
+export async function leerAvisos(admin: SupabaseClient, hasta: string): Promise<AvisosReporte> {
   const [sin, apertura] = await Promise.all([
     admin.from('contable_sin_imputar').select('id', { count: 'exact', head: true }).lte('fecha', hasta),
     admin.from('contable_asientos').select('id', { count: 'exact', head: true }).eq('origen', 'apertura'),

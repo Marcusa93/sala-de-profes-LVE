@@ -137,7 +137,7 @@ const SOCIO_MORE: ExpandableNavItem = {
       items: [
         { label: 'Ventas y facturación', href: '/contable/ventas', icon: TrendingUp, description: 'Lo vendido en Fudo, por medio de pago, contra lo facturado en ARCA', requiere: 'operaciones' },
         { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
-        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
+        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Cajas, bancos y movimientos entre cuentas, conciliación, cheques y tarjetas', requiere: 'operaciones' },
         { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
         { label: 'Contabilidad', href: '/contable/contabilidad', icon: BookOpen, description: 'Asientos automáticos, bancos, vencimientos, cierre, informe y lecciones', requiere: 'operaciones' },
       ],
@@ -220,7 +220,7 @@ const ENCARGADO_MORE: ExpandableNavItem = {
       items: [
         { label: 'Ventas y facturación', href: '/contable/ventas', icon: TrendingUp, description: 'Lo vendido en Fudo, por medio de pago, contra lo facturado en ARCA', requiere: 'operaciones' },
         { label: 'Compras y proveedores', href: '/contable/compras', icon: HandCoins, description: 'Facturas de proveedores, órdenes de pago y cuentas corrientes', requiere: 'operaciones' },
-        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Bancos y conciliación, cheques emitidos y recibidos, tarjetas', requiere: 'operaciones' },
+        { label: 'Finanzas', href: '/contable/finanzas', icon: Wallet, description: 'Cajas, bancos y movimientos entre cuentas, conciliación, cheques y tarjetas', requiere: 'operaciones' },
         { label: 'Impositivo', href: '/iva', icon: Landmark, description: 'Libros IVA Ventas y Compras y la declaración del mes (Santa Fe y la 24)', requiere: 'operaciones' },
         { label: 'Contabilidad', href: '/contable/contabilidad', icon: BookOpen, description: 'Asientos automáticos, bancos, vencimientos, cierre, informe y lecciones', requiere: 'operaciones' },
       ],
