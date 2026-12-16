@@ -209,13 +209,13 @@ type FilaAsiento = {
   contable_asiento_lineas: { cuenta_id: string; centro_costo: string; debe: number; haber: number; subcuenta: string | null; detalle: string | null; id: number }[]
 }
 
-export async function leerAsientos(admin: SupabaseClient, filtro: { desde: string; hasta: string } | { origen: string }): Promise<Asiento[]> {
+export async function leerAsientos(admin: SupabaseClient, filtro: { desde: string; hasta: string } | { origen: string } | { id: string }): Promise<Asiento[]> {
   const filas: FilaAsiento[] = []
   for (let desde = 0; ; desde += 500) {
     let q = admin
       .from('contable_asientos')
       .select('id, numero, fecha, descripcion, origen, origen_id, comprobante, created_by, created_at, contable_asiento_lineas(id, cuenta_id, centro_costo, debe, haber, subcuenta, detalle)')
-    q = 'origen' in filtro ? q.eq('origen', filtro.origen) : q.gte('fecha', filtro.desde).lte('fecha', filtro.hasta)
+    q = 'id' in filtro ? q.eq('id', filtro.id) : 'origen' in filtro ? q.eq('origen', filtro.origen) : q.gte('fecha', filtro.desde).lte('fecha', filtro.hasta)
     const { data, error } = await q.order('fecha').order('numero').range(desde, desde + 499)
     if (error) throw error
     filas.push(...((data ?? []) as FilaAsiento[]))

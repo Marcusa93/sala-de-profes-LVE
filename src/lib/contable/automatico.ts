@@ -335,6 +335,19 @@ export const LECCIONES: Leccion[] = [
     practica: { texto: 'Ir al diario', href: '/contable/contabilidad/diario' },
   },
   {
+    id: 'mayor-sumas',
+    titulo: 'Sumas y saldos y libro mayor',
+    minutos: 3,
+    para: 'todos',
+    parrafos: [
+      'El balance de sumas y saldos es la foto de todas las cuentas: cuánto entró por el debe, cuánto por el haber y qué saldo quedó. Sirve para ver de un vistazo si algo está raro.',
+      'El libro mayor es la película de una sola cuenta: cada movimiento con su fecha y el saldo que va quedando. Se abre tocando la cuenta en el balance.',
+      'La D es saldo deudor (lo normal en cajas, bancos, mercadería y gastos) y la A es saldo acreedor (lo normal en deudas y ventas). Si una cuenta queda del lado contrario, aparece marcada: por ejemplo, una caja con saldo acreedor dice que salió más plata de la que entró, así que falta asentar algo.',
+      'Los dos se bajan en Excel. Con todos los centros de costo, el debe y el haber siempre suman lo mismo.',
+    ],
+    practica: { texto: 'Abrir el balance y tocar una cuenta', href: '/contable/contabilidad/sumas' },
+  },
+  {
     id: 'bancos',
     titulo: 'Conciliar el banco paso a paso',
     minutos: 4,

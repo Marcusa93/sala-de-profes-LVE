@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import useSWR from 'swr'
 import {
-  BellRing, BookOpen, Bot, CalendarCheck, FileSpreadsheet, FileText, GraduationCap, Landmark, LineChart, ListTree, MessageCircleQuestion, Scale, Sparkles, Workflow,
+  BellRing, BookOpen, BookText, CalendarCheck, FileSpreadsheet, FileText, GraduationCap, Landmark, LineChart, ListTree, MessageCircleQuestion, Scale, Sigma, Sparkles, Workflow,
 } from 'lucide-react'
 import { Sector } from '../_components/Sector'
 import { fetcherIva } from '../../iva/_components/formato'
@@ -50,11 +50,12 @@ export default function ContabilidadPage() {
         { titulo: 'Leer una factura', descripcion: 'Foto o PDF de una factura: se leen los datos y se cargan en IVA compras', icon: FileText, href: '/contable/contabilidad/facturas' },
         { titulo: 'Vencimientos', descripcion: 'Impuestos, préstamos, servicios y cheques diferidos, con aviso al celular', icon: BellRing, href: '/contable/contabilidad/vencimientos' },
         { titulo: 'Libro diario y ajustes', descripcion: 'Todos los asientos, con su origen y por qué. Ajustes del contador y lo que quedó sin imputar', icon: FileSpreadsheet, href: '/contable/contabilidad/diario' },
+        { titulo: 'Sumas y saldos', descripcion: 'El balance de todas las cuentas: cuánto se movió y cuánto quedó, por centro de costo', icon: Sigma, href: '/contable/contabilidad/sumas' },
+        { titulo: 'Libro mayor', descripcion: 'Todo lo que pasó en una cuenta, movimiento por movimiento, con el saldo que va quedando', icon: BookText, href: '/contable/contabilidad/mayor' },
         { titulo: 'Cierre del mes', descripcion: 'La lista de lo que falta. Con el mes cerrado no se puede tocar nada', icon: CalendarCheck, href: '/contable/contabilidad/cierre' },
         { titulo: 'Informe y resultados', descripcion: 'Estado de resultados por sucursal y el informe del mes para los socios', icon: LineChart, href: '/contable/contabilidad/informe' },
         { titulo: 'Plan de cuentas', descripcion: 'Las cuentas, los centros de costo y las cuentas de cada regla', icon: ListTree, href: '/contable/contabilidad/plan' },
         { titulo: 'Saldos iniciales', descripcion: 'El saldo de cada cuenta el día antes del arranque: el asiento de apertura', icon: Scale, href: '/contable/contabilidad/apertura' },
-        { titulo: 'Mayor y sumas y saldos', descripcion: 'Libro mayor por cuenta y balance de sumas y saldos', icon: Bot },
       ]}
     />
   )

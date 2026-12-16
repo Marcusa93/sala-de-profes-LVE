@@ -9,6 +9,7 @@ import {
 // /api/contable/asientos — libro diario, apertura y ajustes del contador
 // ---------------------------------------------------------------------------
 // GET ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD (por defecto, el mes actual).
+// GET ?id=<asiento>: uno solo, entero (lo abre el libro mayor).
 // POST (solo socios y contador), según la acción:
 //   { accion: 'ajuste', fecha, descripcion, comprobante?, lineas }   «ajuste contador»
 //   { accion: 'borrar', id }               solo ajustes del contador y la apertura
@@ -32,6 +33,11 @@ export async function GET(request: Request) {
     if (auth.response) return auth.response
     const { admin, esContador } = auth.sesion
     const url = new URL(request.url)
+    const id = url.searchParams.get('id')
+    if (id) {
+      const [asiento] = UUID.test(id) ? await leerAsientos(admin, { id }) : []
+      return asiento ? NextResponse.json({ asiento }) : NextResponse.json({ error: 'Ese asiento ya no está: se volvió a generar. Actualizá la pantalla.' }, { status: 404 })
+    }
     const hoy = hoyAR()
     const desde = FECHA.test(url.searchParams.get('desde') ?? '') ? url.searchParams.get('desde')! : `${hoy.slice(0, 7)}-01`
     const hasta = FECHA.test(url.searchParams.get('hasta') ?? '') ? url.searchParams.get('hasta')! : hoy
