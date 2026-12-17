@@ -13,6 +13,7 @@ import type {
   TipoEgresado,
 } from './tipos'
 import { beneficiosDe, planEfectivo, validarCanjeClub } from './club'
+import { estrellitasDe } from './estrellitas'
 
 // ---------------------------------------------------------------------------
 // Egresados LVE — lógica central. Corre SOLO en Santa Fe (dueña del padrón).
@@ -140,7 +141,7 @@ function crearPase(egresadoId: string): string {
   return `${cuerpo}.${firma}`
 }
 
-function leerPase(pase: string): string {
+export function leerPase(pase: string): string {
   const [cuerpo, firma] = String(pase ?? '').split('.')
   if (!cuerpo || !firma) throw new ErrorEgresados('Volvé a escanear el QR.', 400, 'pase_invalido')
   const esperada = createHmac('sha256', clavePase()).update(cuerpo).digest('base64url')
@@ -298,7 +299,7 @@ function aCanje(r: Record<string, unknown>): CanjeResumen {
 
 const COLS_CANJE = 'id, egresado_id, tipo, detalle, monto, sucursal, acompanante, registrado_por, anulado, created_at, plan'
 
-async function estadoActual(e: Fila, admin = db()) {
+export async function estadoActual(e: Fila, admin = db()) {
   const [vigente, acept] = await Promise.all([reglamentoVigente(admin), ultimaAceptacion(e.id, admin)])
   const aceptoVigente = !!vigente && !!acept && acept.version === vigente.version
   return { vigente, acept, aceptoVigente, bloqueo: bloqueoDe(e, aceptoVigente, !vigente) }
@@ -330,13 +331,14 @@ export async function verificarCodigo(entrada: string): Promise<Ficha> {
 
 async function ficha(e: Fila, admin = db()): Promise<Ficha> {
   const { bloqueo } = await estadoActual(e, admin)
-  const [hoy, permiso, foto, pend, ult, club] = await Promise.all([
+  const [hoy, permiso, foto, pend, ult, club, estrellitas] = await Promise.all([
     disponibilidad(e, bloqueo, admin),
     permisoDeHoy(e.id, admin),
     fotoUrl(e.foto_path, admin),
     admin.from('egresados_contenidos').select('id', { count: 'exact', head: true }).eq('egresado_id', e.id).in('estado', ['pendiente', 'vencido']),
     admin.from('egresados_canjes').select(COLS_CANJE).eq('egresado_id', e.id).eq('anulado', false).order('created_at', { ascending: false }).limit(5),
     beneficiosDe(e, admin),
+    estrellitasDe(e, admin, 5),
   ])
   return {
     id: e.id,
@@ -352,6 +354,7 @@ async function ficha(e: Fila, admin = db()): Promise<Ficha> {
     hoy,
     club,
     permiso,
+    estrellitas,
     contenidos_pendientes: pend.count ?? 0,
     ultimos: ((ult.data ?? []) as Record<string, unknown>[]).map(aCanje),
     pase: crearPase(e.id),
@@ -364,6 +367,14 @@ export type DatosCanje = {
   detalle?: string | null
   monto?: number | null
   acompanante?: boolean
+}
+
+/** Ficha actualizada (después de sumar o canjear estrellitas). */
+export async function fichaPorId(id: string): Promise<Ficha> {
+  const admin = db()
+  const e = await egresadoPorId(id, admin)
+  if (!e) throw new ErrorEgresados('No encontramos a esa persona.', 404, 'no_encontrado')
+  return ficha(e, admin)
 }
 
 export async function registrarCanje(d: DatosCanje, sucursal: SucursalEgresados, registradoPor: string): Promise<{ ficha: Ficha; canje: CanjeResumen }> {
@@ -532,7 +543,7 @@ export async function libretaDe(e: Fila): Promise<Libreta> {
   const fresco = (await egresadoPorId(e.id, admin)) ?? e
   const { vigente, acept, aceptoVigente, bloqueo } = await estadoActual(fresco, admin)
   const esClub = fresco.tipo === 'egresado'
-  const [hoy, permiso, foto, conts, hist, config, textoAceptado, club] = await Promise.all([
+  const [hoy, permiso, foto, conts, hist, config, textoAceptado, club, estrellitas] = await Promise.all([
     disponibilidad(fresco, bloqueo, admin),
     permisoDeHoy(fresco.id, admin),
     fotoUrl(fresco.foto_path, admin),
@@ -548,6 +559,7 @@ export async function libretaDe(e: Fila): Promise<Libreta> {
       ? admin.from('egresados_reglamentos').select('titulo, texto').eq('version', acept.version).maybeSingle()
       : Promise.resolve({ data: null }),
     beneficiosDe(fresco, admin),
+    estrellitasDe(fresco, admin),
   ])
   const ta = textoAceptado.data as { titulo: string; texto: string } | null
   const { count: antes } = await admin.from('egresados').select('id', { count: 'exact', head: true }).lte('created_at', fresco.created_at)
@@ -584,6 +596,7 @@ export async function libretaDe(e: Fila): Promise<Libreta> {
     horas_contenido: config.horas_contenido,
     vencidas_para_suspender: config.vencidas_para_suspender,
     club,
+    estrellitas,
   }
 }
 

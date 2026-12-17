@@ -4,7 +4,7 @@
 
 export type TipoEgresado = 'abanderado' | 'egresado'
 export type EstadoEgresado = 'invitado' | 'activo' | 'suspendido' | 'baja'
-export type TipoCanje = 'carta' | 'menu' | 'cafe' | 'producto' | 'otro' | 'bienvenida' | 'cuarto' | 'box' | 'cumple' | 'regalo'
+export type TipoCanje = 'carta' | 'menu' | 'cafe' | 'producto' | 'otro' | 'bienvenida' | 'cuarto' | 'box' | 'cumple' | 'regalo' | 'kiosco'
 export type SucursalEgresados = 'santa-fe' | '24-de-septiembre'
 export type EstadoContenido = 'pendiente' | 'enviado' | 'aprobado' | 'rechazado' | 'vencido' | 'perdonado'
 
@@ -32,6 +32,7 @@ export const NOMBRE_CANJE: Record<TipoCanje, string> = {
   box: 'Box dulce',
   cumple: 'Regalo de cumpleaños',
   regalo: 'Regalo del plan',
+  kiosco: 'Canje en El Kiosco',
 }
 
 // --- Club LVE (egresados con plan mensual) -------------------------------------
@@ -167,6 +168,8 @@ export type Ficha = {
   /** Solo egresados: plan del Club y lo que le queda este mes. */
   club: BeneficiosClub | null
   permiso: { id: string; acompanante: string | null } | null
+  /** Solo Club: estrellitas y El Kiosco (null si no aplica o falta la migración). */
+  estrellitas?: Estrellitas | null
   contenidos_pendientes: number
   ultimos: CanjeResumen[]
   /** Pase firmado (5 minutos) que exige el registro del canje. */
@@ -207,6 +210,8 @@ export type Libreta = {
   vencidas_para_suspender: number
   /** Solo egresados: plan del Club, cupos del mes y suscripción. */
   club: BeneficiosClub | null
+  /** Solo Club: estrellitas (puntos), lo que vence y El Kiosco. */
+  estrellitas?: Estrellitas | null
 }
 
 export type EgresadoStaff = {
@@ -271,3 +276,96 @@ export type PanelEgresados =
       sitio: string
     }
   | { modo: 'sucursal'; canjes: CanjeStaff[]; sitio: string }
+
+// --- Estrellitas (puntos del Club) y El Kiosco -------------------------------------
+
+export type TipoMovEstrellitas = 'compra' | 'bienvenida' | 'extra' | 'canje' | 'ajuste'
+
+export const NOMBRE_MOV_ESTRELLITAS: Record<TipoMovEstrellitas, string> = {
+  compra: 'Compra',
+  bienvenida: 'Bienvenida',
+  extra: 'Regalo',
+  canje: 'Canje en El Kiosco',
+  ajuste: 'Ajuste',
+}
+
+export type ConfigEstrellitas = {
+  activo: boolean
+  /** Cada cuántos pesos pagados se gana 1 estrellita (antes del multiplicador). */
+  pesos_por_estrellita: number
+  bienvenida: number
+  finde_doble: boolean
+  cumple_doble: boolean
+  vence_meses: number
+}
+
+export type ItemKiosco = {
+  id: string
+  nombre: string
+  descripcion: string
+  estrellitas: number
+  /** Precio de carta, para medir cuánto cuesta el programa. */
+  precio_ref: number
+  orden: number
+  activo: boolean
+}
+
+export type MovimientoEstrellitas = {
+  id: string
+  tipo: TipoMovEstrellitas
+  /** Positivo: se ganan. Negativo: se canjean o descuentan. */
+  cantidad: number
+  detalle: string | null
+  monto: number
+  vence_el: string | null
+  sucursal: SucursalEgresados | null
+  anulado: boolean
+  created_at: string
+}
+
+export type Estrellitas = {
+  saldo: number
+  /** Lo próximo que vence (en los próximos 2 meses). */
+  proximo_vence: { fecha: string; cantidad: number } | null
+  movimientos: MovimientoEstrellitas[]
+  kiosco: ItemKiosco[]
+  reglas: ConfigEstrellitas & { multiplicador: number; plan: PlanId }
+}
+
+/** Venta de Fudo para sumar estrellitas desde la caja. */
+export type VentaParaSumar = {
+  /** "sucursal:idFudo": así una venta suma una sola vez. */
+  id: string
+  numero: string
+  fecha: string
+  total: number
+  /** Lo que suma (sin PedidosYa ni lo pagado con beneficios del Club). */
+  elegible: number
+  tipo: string
+  mesa: string | null
+  cliente: string | null
+  medios: string[]
+  /** Por qué no suma (null: suma). */
+  motivo: string | null
+  /** Ya sumó estrellitas a alguien. */
+  usada: boolean
+}
+
+export type PanelEstrellitas = {
+  config: ConfigEstrellitas
+  multiplicadores: Record<PlanId, number>
+  kiosco: ItemKiosco[]
+  totales: {
+    emitidas: number
+    canjeadas: number
+    /** Sin usar y sin vencer: es lo que el local le debe a los socios. */
+    vivas: number
+    vencidas: number
+    canjeado_carta: number
+    /** Pesos de carta que vale en promedio 1 estrellita en El Kiosco. */
+    valor_carta: number
+    pasivo_carta: number
+    pasivo_costo: number
+  }
+  ultimos: (MovimientoEstrellitas & { egresado_id: string; egresado: string; registrado_por: string | null })[]
+}

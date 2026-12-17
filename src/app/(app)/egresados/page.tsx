@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import useSWR from 'swr'
-import { Award, Crown, ExternalLink, FileSignature, History, Instagram, Lock, Megaphone, ScanLine, Users } from 'lucide-react'
+import { Award, Crown, ExternalLink, FileSignature, History, Instagram, Lock, Megaphone, ScanLine, Star, Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { isManagerOrAbove } from '@/lib/roles'
@@ -26,11 +26,12 @@ import { Contenido } from './_components/Contenido'
 import { Canjes } from './_components/Canjes'
 import { Reglamento } from './_components/Reglamento'
 import { Club } from './_components/Club'
+import { Estrellitas } from './_components/Estrellitas'
 import { ConexionInstagram } from './_components/Redes'
 
 const ROLES = new Set(['socio', 'encargado', 'barista', 'runner'])
 
-type Tab = 'escanear' | 'padron' | 'contenido' | 'canjes' | 'reglamento' | 'club' | 'instagram'
+type Tab = 'escanear' | 'padron' | 'contenido' | 'canjes' | 'reglamento' | 'club' | 'estrellitas' | 'instagram'
 /** Mostrador: lo de la caja (todo el equipo). Gestión: padrón, contenido, club, reglamento e Instagram. */
 type Area = 'mostrador' | 'gestion'
 const AREA_DE: Record<Tab, Area> = {
@@ -39,6 +40,7 @@ const AREA_DE: Record<Tab, Area> = {
   padron: 'gestion',
   contenido: 'gestion',
   club: 'gestion',
+  estrellitas: 'gestion',
   reglamento: 'gestion',
   instagram: 'gestion',
 }
@@ -91,6 +93,7 @@ export default function EgresadosPage() {
     { key: 'padron', label: 'Padrón', icon: Users },
     { key: 'contenido', label: 'Contenido', icon: Megaphone, badge: porRevisar },
     { key: 'club', label: 'Club', icon: Crown },
+    { key: 'estrellitas', label: 'Estrellitas', icon: Star },
     { key: 'reglamento', label: 'Reglamento', icon: FileSignature },
     { key: 'instagram', label: 'Instagram', icon: Instagram },
   ]
@@ -126,7 +129,7 @@ export default function EgresadosPage() {
           {(
             [
               { key: 'mostrador', label: 'Mostrador', ayuda: 'Escanear y consumos', inicio: 'escanear' },
-              { key: 'gestion', label: 'Gestión', ayuda: 'Padrón, contenido y club', inicio: 'padron' },
+              { key: 'gestion', label: 'Gestión', ayuda: 'Padrón, club y estrellitas', inicio: 'padron' },
             ] as const
           ).map((a) => (
             <button
@@ -153,7 +156,7 @@ export default function EgresadosPage() {
         </div>
       )}
 
-      <nav className={cn('grid gap-1 rounded-2xl bg-[#f2efeb] p-1', tabs.length >= 5 ? 'grid-cols-5' : tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-2')} aria-label="Secciones">
+      <nav className={cn('grid gap-1 rounded-2xl bg-[#f2efeb] p-1', tabs.length >= 6 ? 'grid-cols-3' : tabs.length === 5 ? 'grid-cols-5' : tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-2')} aria-label="Secciones">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -185,6 +188,7 @@ export default function EgresadosPage() {
       {tab === 'contenido' && central && <Contenido data={central} redes={redes} puedeRevisar={esManager} onCambio={recargar} />}
       {tab === 'canjes' && data && <Canjes canjes={data.canjes} puedeAnular={!!central && esManager} onCambio={() => void mutate()} />}
       {tab === 'club' && central && <Club lista={central.lista} esSocio={esSocio} />}
+      {tab === 'estrellitas' && central && <Estrellitas lista={central.lista} esSocio={esSocio} />}
       {tab === 'reglamento' && central && <Reglamento data={central} redes={redes} esSocio={esSocio} onCambio={recargar} />}
       {tab === 'instagram' && central && <ConexionInstagram redes={redes} esSocio={esSocio} onCambio={recargar} />}
     </div>

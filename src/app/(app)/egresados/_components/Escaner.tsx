@@ -10,6 +10,7 @@ import { errorToast } from '@/lib/toast-helpers'
 import { CAFES_CLUB, CAFES_CON_LECHE, LECHES_CLUB, NOMBRE_CANJE, NOMBRE_SUCURSAL, NOMBRE_TIPO, type CafeClub, type Ficha, type LecheClub, type TipoCanje } from '@/lib/egresados/tipos'
 import { INPUT } from '../../tienda/_components/campos'
 import { Avatar } from './Avatar'
+import { EstrellitasCaja } from './EstrellitasCaja'
 import { fmtFechaHora, postJson } from './util'
 
 // ---------------------------------------------------------------------------
@@ -414,7 +415,10 @@ function FichaCanje({
           Si hay un error, un encargado lo revisa en Padrón.
         </p>
       ) : esClub ? (
-        <ClubResumen f={ficha} />
+        <>
+          <ClubResumen f={ficha} />
+          <EstrellitasCaja ficha={ficha} onActualizar={onActualizar} />
+        </>
       ) : (
         <div className="grid grid-cols-2 gap-2">
           <Beneficio titulo="Plato a la carta" d={ficha.hoy.carta} />

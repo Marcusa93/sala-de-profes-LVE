@@ -16,6 +16,7 @@ import { mandarCodigo, mandarCopiaReglamento } from '@/lib/egresados/emails'
 import { extrasLibreta, guardarRedes, verificarContenido } from '@/lib/egresados/redes'
 import { avisar, clavePublicaPush, desuscribir, suscribir } from '@/lib/egresados/push'
 import * as club from '@/lib/egresados/club'
+import { leerConfigEstrellitas, leerKiosco } from '@/lib/egresados/estrellitas'
 
 // ---------------------------------------------------------------------------
 // /api/egresados/publico — "Mi libreta" desde la landing (solo Santa Fe).
@@ -77,6 +78,11 @@ export async function POST(request: Request) {
         const e = await egresadoDeSesion(token)
         await club.guardarCumple(e, b.cumple)
         return ok({ ok: true })
+      }
+      case 'kiosco': {
+        // Página pública del Club: El Kiosco y las reglas de las estrellitas (sin sesión).
+        const [cfg, kiosco] = await Promise.all([leerConfigEstrellitas(), leerKiosco()])
+        return ok({ activo: !!cfg?.activo, reglas: cfg, kiosco: cfg?.activo ? kiosco : [] })
       }
       case 'eventos': {
         // Con o sin sesión: sin sesión, precios del plan Gratis (página pública del Club).

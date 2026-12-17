@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { requireRolActivo } from '@/lib/tienda/auth'
 import { nombreDe } from '@/lib/tienda/staff'
 import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
-import { db, ErrorEgresados, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
+import { db, ErrorEgresados, fichaPorId, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
+import { canjearKiosco, sumarCompra, ventasParaSumar, type DatosVenta } from '@/lib/egresados/estrellitas'
 import { cafeClubValido, descontarCafeClub, detalleCafe, lecheClubValida, type StockClub } from '@/lib/egresados/stock-club'
 import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 
@@ -12,7 +13,10 @@ import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 // { accion: 'canje', pase, tipo, detalle?, monto?, acompanante?, cafe?, leche? } → registra
 // Café: se elige cuál (cafe/leche) y se descuenta su receta del stock de ESTE
 // local (su base y su Fudo). No se carga en Fudo como venta.
-// En la 24 se reenvía a Santa Fe (dueña del padrón).
+// { accion: 'ventas' } → últimas ventas de Fudo de ESTE local, para sumar estrellitas
+// { accion: 'sumar', pase, venta: { id, elegible, fecha } } → suma estrellitas por esa venta
+// { accion: 'kiosco', pase, item } → canje en El Kiosco (gasta estrellitas)
+// En la 24 se reenvía a Santa Fe (dueña del padrón), menos 'ventas', que lee su propio Fudo.
 // ---------------------------------------------------------------------------
 
 export const dynamic = 'force-dynamic'
@@ -50,6 +54,20 @@ export async function POST(request: Request) {
         stock = await descontarCafeClub(db(), { canjeId: r.canje.id, cafe, leche, persona: r.ficha.nombre, userId: auth.user.id })
       }
       return NextResponse.json({ ...r, stock })
+    }
+    if (b.accion === 'ventas') {
+      return NextResponse.json({ ventas: await ventasParaSumar(sucursalActual(), central ? db() : null) }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (b.accion === 'sumar' || b.accion === 'kiosco') {
+      const quien = (await nombreDe(db(), auth.user.id)) ?? 'Equipo'
+      const pase = String(b.pase ?? '')
+      const v = (b.venta ?? {}) as Record<string, unknown>
+      const venta: DatosVenta = { id: String(v.id ?? ''), elegible: Number(v.elegible ?? 0), fecha: String(v.fecha ?? '') }
+      if (!central) return NextResponse.json(await llamarCentral(String(b.accion), { pase, venta, item: b.item, registrado_por: quien }))
+      const r = b.accion === 'sumar'
+        ? await sumarCompra(pase, venta, sucursalActual(), quien)
+        : await canjearKiosco(pase, String(b.item ?? ''), sucursalActual(), quien)
+      return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
     }
     throw new ErrorEgresados('Acción desconocida.')
   } catch (e) {

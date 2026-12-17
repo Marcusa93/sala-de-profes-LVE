@@ -5,6 +5,7 @@ import { SITIO_WEB } from '@/lib/tienda/web'
 import { faltaMigracion } from '@/lib/tienda/db'
 import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
 import { devolverCafeClub } from '@/lib/egresados/stock-club'
+import { devolverCanje } from '@/lib/egresados/estrellitas'
 import {
   canjesDeSucursal,
   db,
@@ -361,6 +362,11 @@ export async function POST(request: Request) {
         if (c.tipo === 'cafe') {
           if (c.sucursal === sucursalActual()) stock = (await devolverCafeClub(admin, c.id, auth.user.id)).mensaje || null
           else stock = 'El café se había descontado del stock de la otra sucursal: si hace falta, que lo corrijan allá con un conteo.'
+        }
+        // Canje del Kiosco: vuelven las estrellitas
+        if (c.tipo === 'kiosco') {
+          const vuelven = await devolverCanje(c.id, quien, admin)
+          if (vuelven) stock = `Le volvieron ${vuelven} estrellitas.`
         }
         return NextResponse.json({ ok: true, stock })
       }
