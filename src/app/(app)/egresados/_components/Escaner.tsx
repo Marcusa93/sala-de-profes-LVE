@@ -417,7 +417,7 @@ function FichaCanje({
       ) : esClub ? (
         <>
           <ClubResumen f={ficha} />
-          <EstrellitasCaja ficha={ficha} onActualizar={onActualizar} />
+          <EstrellitasCaja ficha={ficha} onActualizar={onActualizar} onRegistrado={onRegistrado} />
         </>
       ) : (
         <div className="grid grid-cols-2 gap-2">

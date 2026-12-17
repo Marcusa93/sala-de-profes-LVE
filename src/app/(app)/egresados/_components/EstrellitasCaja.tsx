@@ -82,7 +82,7 @@ function vibrar(p: number | number[]) {
   }
 }
 
-export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActualizar: (f: Ficha) => void }) {
+export function EstrellitasCaja({ ficha, onActualizar, onRegistrado }: { ficha: Ficha; onActualizar: (f: Ficha) => void; onRegistrado?: () => void }) {
   const est = ficha.estrellitas
   const [modo, setModo] = useState<'nada' | 'sumar' | 'canjear'>('nada')
   const [hecho, setHecho] = useState<Hecho | null>(null)
@@ -259,6 +259,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
         opciones,
       })
       onActualizar(r.ficha)
+      onRegistrado?.() // el canje aparece ya en Consumos
       vibrar(r.stock && !r.stock.ok ? [80, 60, 80] : [30, 40, 60])
       setHecho({ tipo: 'canje', entregar: nombreEntrega || it.nombre, opciones: opcionesTexto, costo: it.estrellitas, saldo: r.saldo, stock: r.stock ?? null })
       setModo('nada')

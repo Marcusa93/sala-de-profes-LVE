@@ -10,14 +10,20 @@ import { usePregunta } from './Pregunta'
 
 export function Canjes({ canjes, puedeAnular, onCambio }: { canjes: CanjeStaff[]; puedeAnular: boolean; onCambio: () => void }) {
   const [ocupado, setOcupado] = useState<string | null>(null)
+  // Lo anulado se ve al instante, sin esperar a que se relea el panel.
+  const [anulados, setAnulados] = useState<Set<string>>(() => new Set())
   const { preguntar, ventana } = usePregunta()
-  const activos = canjes.filter((c) => !c.anulado)
+  const lista = canjes.map((c) => (anulados.has(c.id) ? { ...c, anulado: true } : c))
+  const activos = lista.filter((c) => !c.anulado)
   const total = activos.reduce((s, c) => s + c.monto, 0)
 
   async function anular(c: CanjeStaff) {
     const si = await preguntar({
       titulo: `¿Anular ${NOMBRE_CANJE[c.tipo].toLowerCase()} de ${c.egresado}?`,
-      descripcion: 'Vuelve a tener el beneficio disponible. Acordate de anularlo también en Fudo.',
+      descripcion:
+        c.tipo === 'kiosco'
+          ? 'Vuelven sus estrellitas y lo entregado vuelve al stock. En Fudo no hay nada que anular.'
+          : 'Vuelve a tener el beneficio disponible. Acordate de anularlo también en Fudo.',
       confirmar: 'Anular consumo',
       variante: 'peligro',
     })
@@ -25,7 +31,8 @@ export function Canjes({ canjes, puedeAnular, onCambio }: { canjes: CanjeStaff[]
     setOcupado(c.id)
     try {
       await postJson('/api/egresados', { accion: 'anular_canje', id: c.id })
-      successToast('Consumo anulado')
+      setAnulados((a) => new Set(a).add(c.id))
+      successToast(c.tipo === 'kiosco' ? 'Canje anulado: volvieron las estrellitas' : 'Consumo anulado')
       onCambio()
     } catch (e) {
       errorToast('No se pudo anular', e)
@@ -41,10 +48,10 @@ export function Canjes({ canjes, puedeAnular, onCambio }: { canjes: CanjeStaff[]
   return (
     <div className="space-y-2">
       <p className="text-xs text-[#7d6c64]">
-        Últimos {canjes.length} consumos · {fmtPesos(total)} a precio de lista. Cada uno se carga en Fudo con el medio de pago &quot;Abanderados&quot;.
+        Últimos {canjes.length} consumos · {fmtPesos(total)} a precio de lista. Cada uno se carga en Fudo con el medio de pago &quot;Abanderados&quot;, salvo los canjes de El Kiosco: esos se descuentan solos del stock.
       </p>
       <ul className="divide-y divide-[#f5f0ea] rounded-2xl bg-white ring-1 ring-[#ebe6df]">
-        {canjes.map((c) => (
+        {lista.map((c) => (
           <li key={c.id} className={cn('flex items-start gap-2 px-3 py-2.5', c.anulado && 'opacity-50')}>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-[#3d2c24]">
