@@ -12,7 +12,7 @@ import { CAFES_CLUB, LECHES_CLUB, type FavoritoClub, type GustosClub, type ItemK
 // ---------------------------------------------------------------------------
 
 /** Lo que no es un gusto: descartables, leches, envases, promos de delivery. */
-const NO_ES_GUSTO = /vaso|bolsa|porta\s*vaso|dips|sorbete|servilleta|take\s*away|envase|cubierto|^leche\b|pedidos\s*ya|^extra|adicional/i
+const NO_ES_GUSTO = /vaso|bolsa|porta\s*vaso|dips|sorbete|servilleta|take\s*away|envase|cubierto|^leche\b|pedidos\s*ya|\bpeya\b|\brappi\b|^extra|adicional/i
 const DIAS = 180
 const PESO_DECLARADO = 5
 
