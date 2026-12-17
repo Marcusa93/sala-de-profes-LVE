@@ -392,12 +392,17 @@ export async function sumarCompra(
   const saldo = despues?.saldo ?? c.total
   // Aviso proactivo con lo que le gusta: "Te faltan 20 estrellitas para tu cortado".
   const oferta = despues?.sugerencias?.[0]
+  // Si con esta compra llegó a un premio nuevo, el aviso festeja eso.
+  const nuevo = (despues?.kiosco ?? []).filter((k) => k.estrellitas > saldo - c.total && k.estrellitas <= saldo).sort((a, b) => b.estrellitas - a.estrellitas)[0]
   void import('./push')
     .then((m) =>
       m.avisar(e.id, {
-        titulo: `Sumaste ${c.total} estrellitas`,
-        cuerpo: oferta ? `Tenés ${saldo}. ${oferta.texto}.` : `Tenés ${saldo} para canjear en El Kiosco.`,
-        clave: 'estrellitas',
+        titulo: nuevo ? `¡Ya podés canjear ${nuevo.nombre.toLowerCase()}! 🎉` : `Sumaste ${c.total} estrellitas`,
+        cuerpo: nuevo
+          ? `Sumaste ${c.total} y tenés ${saldo}. Mostrá tu QR en la caja y es tuyo.`
+          : oferta ? `Tenés ${saldo}. ${oferta.texto}.` : `Tenés ${saldo} para canjear en El Kiosco.`,
+        // Una clave por compra: con una fija, el aviso salía una sola vez en la vida.
+        clave: `estrellitas:${(mov as { id: string } | null)?.id ?? id}`,
       }),
     )
     .catch(() => {})
@@ -524,7 +529,7 @@ export async function darEstrellitas(egresadoId: string, cantidad: unknown, moti
     if (error) throw error
     void auditarRegalo({ egresado_id: e.id, mov_id: (data as { id: string }).id, cantidad: n, motivo: texto, por, por_id: porId })
     void import('./push')
-      .then((m) => m.avisar(e.id, { titulo: `Te regalamos ${n} estrellitas`, cuerpo: texto, clave: 'estrellitas' }))
+      .then((m) => m.avisar(e.id, { titulo: `Te regalamos ${n} estrellitas`, cuerpo: texto, clave: `estrellitas:${(data as { id: string }).id}` }))
       .catch(() => {})
     return
   }

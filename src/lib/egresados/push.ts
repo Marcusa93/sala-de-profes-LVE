@@ -171,6 +171,33 @@ export async function recordatorios(): Promise<Record<string, number>> {
     }, admin))
   }
 
+  // 1b. Estrellitas que vencen en los próximos 15 días (un aviso por fecha, de 10 a 21 h)
+  if (hora >= 10 && hora < 21) {
+    const en15 = new Date(Date.parse(`${hoy}T12:00:00Z`) + 15 * 86400_000).toISOString().slice(0, 10)
+    const { data: venc } = await admin
+      .from('club_estrellitas')
+      .select('egresado_id, restantes, vence_el')
+      .eq('anulado', false)
+      .gt('restantes', 0)
+      .gte('vence_el', hoy)
+      .lte('vence_el', en15)
+    const porPersona = new Map<string, { total: number; fecha: string }>()
+    for (const v of (venc ?? []) as { egresado_id: string; restantes: number; vence_el: string }[]) {
+      const x = porPersona.get(v.egresado_id) ?? { total: 0, fecha: v.vence_el }
+      x.total += v.restantes
+      if (v.vence_el < x.fecha) x.fecha = v.vence_el
+      porPersona.set(v.egresado_id, x)
+    }
+    for (const [id, x] of porPersona) {
+      const [, m, d] = x.fecha.split('-')
+      suma('estrellitas_vencen', await avisar(id, {
+        titulo: `Se te vencen ${x.total} estrellitas ⭐`,
+        cuerpo: `Vencen el ${d}/${m}. Canjealas en El Kiosco antes: mirá en tu libreta para qué te alcanzan.`,
+        clave: `estrellitas_vencen:${x.fecha}`,
+      }, admin))
+    }
+  }
+
   const { data: personas } = await admin
     .from('egresados')
     .select('id, tipo, estado, motivo_estado, vence_el, updated_at, plan, plan_hasta, created_at')
