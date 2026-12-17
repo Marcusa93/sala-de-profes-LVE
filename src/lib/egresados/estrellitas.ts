@@ -182,6 +182,7 @@ export async function estrellitasDe(e: FilaE, admin: TiendaDb = db(), movimiento
       movimientos: ((movs.data ?? []) as Record<string, unknown>[]).map(aMov),
       kiosco,
       reglas: { ...cfg, multiplicador: mult[plan] ?? 1, plan },
+      cumple_mes: e.cumple ? e.cumple.slice(5, 7) : null,
     }
   } catch (err) {
     console.error('[estrellitas] saldo:', err instanceof Error ? err.message : err)

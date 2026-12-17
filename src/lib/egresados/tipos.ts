@@ -332,6 +332,8 @@ export type Estrellitas = {
   movimientos: MovimientoEstrellitas[]
   kiosco: ItemKiosco[]
   reglas: ConfigEstrellitas & { multiplicador: number; plan: PlanId }
+  /** Mes de cumpleaños ("MM"), para mostrar en la caja si la compra suma doble. */
+  cumple_mes?: string | null
 }
 
 /** Venta de Fudo para sumar estrellitas desde la caja. */
