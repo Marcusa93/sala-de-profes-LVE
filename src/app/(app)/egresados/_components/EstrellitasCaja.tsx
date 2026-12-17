@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronDown, Gift, Minus, PackageCheck, Plus, RefreshCw, Sparkles, Star } from 'lucide-react'
 import { AnimatePresence, AnimatedNumber, motion } from '@/components/ui/motion'
 import { cn } from '@/lib/utils'
@@ -78,6 +78,10 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   const [cuenta, setCuenta] = useState<Record<string, number>>({})
   const [errorOpciones, setErrorOpciones] = useState<string | null>(null)
   const prodElegido = elegido?.productos.find((p) => p.id === producto) ?? null
+  // Lo que se nombra en la caja: el producto elegido si había varios; si no, el nombre del premio.
+  const nombreEntrega = elegido ? (elegido.productos.length > 1 && prodElegido ? prodElegido.nombre : elegido.nombre) : ''
+  const arriba = useRef<HTMLElement>(null)
+  const pasos = useRef<HTMLDivElement>(null)
 
   const traerVentas = useCallback(async (silencioso = false) => {
     if (!silencioso) setCargando(true)
@@ -103,6 +107,18 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
     }, 20_000)
     return () => clearInterval(t)
   }, [modo, traerVentas])
+
+  // El comprobante tiene que verse: si la caja quedó scrolleada abajo, se sube.
+  useEffect(() => {
+    if (hecho) arriba.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [hecho])
+
+  // Al elegir un premio, la pantalla baja sola a lo que hay que completar.
+  useEffect(() => {
+    if (!elegido) return
+    const t = setTimeout(() => pasos.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350)
+    return () => clearTimeout(t)
+  }, [elegido?.id, grupos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const t = setInterval(() => setAhora(Date.now()), 30_000)
@@ -204,7 +220,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
       })
       onActualizar(r.ficha)
       vibrar(r.stock && !r.stock.ok ? [80, 60, 80] : [30, 40, 60])
-      setHecho({ tipo: 'canje', entregar: prodElegido?.nombre ?? it.nombre, opciones: opcionesTexto, costo: it.estrellitas, saldo: r.saldo, stock: r.stock ?? null })
+      setHecho({ tipo: 'canje', entregar: nombreEntrega || it.nombre, opciones: opcionesTexto, costo: it.estrellitas, saldo: r.saldo, stock: r.stock ?? null })
       setModo('nada')
       setElegido(null)
       setProducto(null)
@@ -223,11 +239,19 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   const noSuman = (ventas ?? []).filter((v) => v.usada || v.motivo)
   const ultimaQueSuma = suman[0]?.id ?? null
   const previa = venta ? cuantoSuma(est, venta.elegible, venta.fecha) : null
-  const porPeso = hoy.base > 0 ? hoy.total / hoy.base : reglas.multiplicador
+  // Cuánto tendría que gastar hoy para llegar al próximo premio (mismo redondeo que el servidor).
+  const factorHoy = reglas.multiplicador * (hoy.doble ? 2 : 1)
+  const gastarParaProximo = (() => {
+    if (!proximo) return 0
+    const faltan = proximo.estrellitas - est.saldo
+    let base = Math.max(1, Math.ceil(faltan / factorHoy))
+    while (Math.floor(base * factorHoy) < faltan) base++
+    return base * reglas.pesos_por_estrellita
+  })()
   const primerNombre = ficha.nombre.split(' ')[0]
 
   return (
-    <section aria-label="Estrellitas" className="overflow-hidden rounded-3xl bg-white shadow-[0_8px_30px_-12px_rgba(61,44,36,0.35)] ring-1 ring-[#f3dc9a]">
+    <section ref={arriba} aria-label="Estrellitas" className="overflow-hidden rounded-3xl bg-white shadow-[0_8px_30px_-12px_rgba(61,44,36,0.35)] ring-1 ring-[#f3dc9a]">
       {/* --- Tarjeta de saldo --- */}
       <div className="relative overflow-hidden bg-gradient-to-br from-[#ffe27a] via-[#f7c325] to-[#e9a400] px-4 pb-4 pt-3.5 text-[#3d2c24]">
         <Constelacion />
@@ -267,7 +291,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
               />
             </div>
             <p className="mt-1 text-[10.5px] text-[#5c4208]">
-              Con una compra de {pesos(Math.ceil((proximo.estrellitas - est.saldo) / porPeso) * reglas.pesos_por_estrellita)} hoy, llega.
+              Con una compra de {pesos(gastarParaProximo)} hoy, llega.
             </p>
           </div>
         ) : est.kiosco.length > 0 ? (
@@ -489,6 +513,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
                   })}
               </ul>
 
+              <div ref={pasos} aria-hidden className="h-0 scroll-mt-3" />
               {elegido && elegido.productos.length === 0 && (
                 <p className="rounded-xl bg-[#fef2f2] px-3 py-2 text-xs font-semibold text-[#c2413d]">Este premio no tiene productos de la carta: no va a descontar stock. Avisale a un socio.</p>
               )}
@@ -552,7 +577,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
                   >
                     <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#7d6c64]">
                       <span className="min-w-0 truncate">
-                        <b className="text-[#3d2c24]">{prodElegido?.nombre ?? elegido.nombre}</b>
+                        <b className="text-[#3d2c24]">{nombreEntrega}</b>
                         {opcionesTexto.length ? ` · ${opcionesTexto.join(', ')}` : ''}
                       </span>
                       <span className="shrink-0 tabular-nums">
@@ -570,7 +595,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
                       ) : elegido.productos.length > 1 && !producto ? (
                         'Elegí qué se lleva'
                       ) : grupos && faltaGrupo >= 0 ? (
-                        `Falta: ${grupos[faltaGrupo].nombre.toLowerCase()}`
+                        `Falta ${grupos[faltaGrupo].min - totalGrupo(faltaGrupo)} en ${grupos[faltaGrupo].nombre.toLowerCase()}`
                       ) : prodElegido && grupos === null && !errorOpciones ? (
                         'Leyendo opciones…'
                       ) : (
