@@ -4,6 +4,7 @@ import type { TiendaDb } from '@/lib/tienda/db'
 import { db, egresadoPorId, ErrorEgresados, estadoActual, hoyAr, leerPase } from './nucleo'
 import { planEfectivo } from './club'
 import { sucursalActual } from './central'
+import { favoritosDe, leerGustos, sugerenciasDe } from './gustos'
 import { alertarAnulacionesDe, auditarAnulacion, auditarCanje, auditarCompra, auditarRegalo, leerAlertas } from './auditoria-estrellitas'
 import type {
   ConfigEstrellitas,
@@ -162,11 +163,12 @@ export async function estrellitasDe(e: FilaE, admin: TiendaDb = db(), movimiento
     if (!cfg) return null
     await asegurarBienvenida(e.id, cfg, admin)
     const hoy = hoyAr()
-    const [vivas, movs, kiosco, mult] = await Promise.all([
+    const [vivas, movs, kiosco, mult, gustos] = await Promise.all([
       admin.from('club_estrellitas').select('restantes, vence_el').eq('egresado_id', e.id).eq('anulado', false).gt('restantes', 0),
       admin.from('club_estrellitas').select('id, tipo, cantidad, detalle, monto, vence_el, sucursal, anulado, created_at').eq('egresado_id', e.id).order('created_at', { ascending: false }).limit(movimientos),
       leerKiosco(admin),
       multiplicadores(admin),
+      leerGustos(e.id, admin),
     ])
     if (vivas.error) throw vivas.error
     const filas = ((vivas.data ?? []) as { restantes: number; vence_el: string | null }[]).filter((v) => !v.vence_el || v.vence_el >= hoy)
@@ -176,6 +178,7 @@ export async function estrellitasDe(e: FilaE, admin: TiendaDb = db(), movimiento
     const pronto = filas.filter((v) => v.vence_el && v.vence_el <= limite).sort((a, b) => String(a.vence_el).localeCompare(String(b.vence_el)))
     const proxima = pronto[0]?.vence_el ?? null
     const plan = planEfectivo({ plan: e.plan ?? null, plan_hasta: e.plan_hasta ?? null })
+    const favoritos = await favoritosDe(e.id, gustos, admin)
     return {
       saldo,
       proximo_vence: proxima ? { fecha: proxima, cantidad: pronto.filter((v) => v.vence_el === proxima).reduce((a, v) => a + Number(v.restantes), 0) } : null,
@@ -183,6 +186,9 @@ export async function estrellitasDe(e: FilaE, admin: TiendaDb = db(), movimiento
       kiosco,
       reglas: { ...cfg, multiplicador: mult[plan] ?? 1, plan },
       cumple_mes: e.cumple ? e.cumple.slice(5, 7) : null,
+      favoritos,
+      gustos,
+      sugerencias: sugerenciasDe(saldo, kiosco, favoritos),
     }
   } catch (err) {
     console.error('[estrellitas] saldo:', err instanceof Error ? err.message : err)
@@ -380,9 +386,18 @@ export async function sumarCompra(
     por: registradoPor,
     sucursal,
   })
-  const saldo = (await estrellitasDe(e, admin, 1))?.saldo ?? c.total
+  const despues = await estrellitasDe(e, admin, 1)
+  const saldo = despues?.saldo ?? c.total
+  // Aviso proactivo con lo que le gusta: "Te faltan 20 estrellitas para tu cortado".
+  const oferta = despues?.sugerencias?.[0]
   void import('./push')
-    .then((m) => m.avisar(e.id, { titulo: `Sumaste ${c.total} estrellitas`, cuerpo: `Tenés ${saldo} para canjear en El Kiosco.`, clave: 'estrellitas' }))
+    .then((m) =>
+      m.avisar(e.id, {
+        titulo: `Sumaste ${c.total} estrellitas`,
+        cuerpo: oferta ? `Tenés ${saldo}. ${oferta.texto}.` : `Tenés ${saldo} para canjear en El Kiosco.`,
+        clave: 'estrellitas',
+      }),
+    )
     .catch(() => {})
   return { egresado_id: e.id, sumadas: c.total, doble: c.doble, saldo }
 }

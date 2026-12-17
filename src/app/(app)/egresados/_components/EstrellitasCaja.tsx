@@ -1,11 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, Gift, Minus, PackageCheck, Plus, RefreshCw, Sparkles, Star } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Gift, Heart, Minus, PackageCheck, Pencil, Plus, RefreshCw, Search, Sparkles, Star, X } from 'lucide-react'
 import { AnimatePresence, AnimatedNumber, motion } from '@/components/ui/motion'
 import { cn } from '@/lib/utils'
 import { errorToast } from '@/lib/toast-helpers'
-import type { Estrellitas, Ficha, ItemKiosco, VentaParaSumar } from '@/lib/egresados/tipos'
+import { LECHES_CLUB, type Estrellitas, type Ficha, type GustosClub, type ItemKiosco, type SugerenciaKiosco, type VentaParaSumar } from '@/lib/egresados/tipos'
 import { fmtFechaHora, postJson } from './util'
 
 // ---------------------------------------------------------------------------
@@ -39,6 +39,31 @@ function cuantoSuma(est: Estrellitas, monto: number, fechaIso: string) {
   const dia = new Date(`${f}T12:00:00Z`).getUTCDay()
   const doble: 'finde' | 'cumple' | null = r.finde_doble && (dia === 0 || dia === 6) ? 'finde' : r.cumple_doble && est.cumple_mes === f.slice(5, 7) ? 'cumple' : null
   return { base, total: Math.floor(base * r.multiplicador * (doble ? 2 : 1)), doble }
+}
+
+const normal = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+
+/**
+ * Combo: deja marcadas de entrada las opciones de siempre (su café, su leche, sus
+ * medialunas), según lo que más pide y lo que contó. La caja solo confirma o cambia.
+ */
+function preseleccion(grupos: Grupo[], est: Estrellitas | null): Record<string, number> {
+  const favs = (est?.favoritos ?? []).map((f) => normal(f.nombre))
+  const leche = est?.gustos?.leche ? normal(est.gustos.leche) : null
+  const cuenta: Record<string, number> = {}
+  grupos.forEach((g, i) => {
+    const esLeche = /leche/i.test(g.nombre)
+    let op: { id: string } | undefined
+    if (esLeche) op = leche ? g.opciones.find((o) => normal(o.nombre).includes(leche)) : undefined
+    else if (g.min > 0) {
+      for (const f of favs) {
+        op = g.opciones.find((o) => normal(o.nombre) === f || normal(o.nombre).startsWith(f))
+        if (op) break
+      }
+    }
+    if (op) cuenta[`${i}|${op.id}`] = esLeche ? 1 : Math.max(1, g.min)
+  })
+  return cuenta
 }
 
 function hace(iso: string, ahora: number) {
@@ -132,7 +157,11 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
     if (!prodElegido) return
     let vivo = true
     postJson<{ grupos: Grupo[] }>('/api/egresados/escanear', { accion: 'opciones', producto: prodElegido.id, nombre: prodElegido.nombre })
-      .then((r) => vivo && setGrupos(r.grupos))
+      .then((r) => {
+        if (!vivo) return
+        setGrupos(r.grupos)
+        setCuenta(preseleccion(r.grupos, est ?? null))
+      })
       .catch((e) => vivo && setErrorOpciones(e instanceof Error ? e.message : 'No se pudieron leer las opciones de Fudo.'))
     return () => {
       vivo = false
@@ -175,6 +204,17 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
     if (elegido?.id === it.id) return
     setElegido(it)
     setProducto(it.productos.length === 1 ? it.productos[0].id : null)
+  }
+
+  /** Desde una sugerencia: abre Canjear con el premio y su producto ya elegidos. */
+  function ofrecer(sug: SugerenciaKiosco) {
+    const it = est?.kiosco.find((k) => k.id === sug.item_id)
+    if (!it) return
+    setHecho(null)
+    setVenta(null)
+    setModo('canjear')
+    setElegido(it)
+    setProducto(sug.producto_id && it.productos.some((p) => p.id === sug.producto_id) ? sug.producto_id : it.productos.length === 1 ? it.productos[0].id : null)
   }
 
   function cambiarModo(m: 'sumar' | 'canjear') {
@@ -322,6 +362,9 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
         <AnimatePresence mode="wait">
           {hecho && <Comprobante key={`${hecho.tipo}-${hecho.saldo}`} hecho={hecho} nombre={primerNombre} onListo={() => setHecho(null)} />}
         </AnimatePresence>
+
+        {/* --- Lo que le gusta y qué ofrecerle --- */}
+        {!hecho && modo === 'nada' && <Ofrecele est={est} nombre={primerNombre} pase={ficha.pase} onOfrecer={ofrecer} onActualizar={onActualizar} />}
 
         {/* --- Sumar / Canjear --- */}
         <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Qué hacer con las estrellitas">
@@ -800,5 +843,231 @@ function Lluvia() {
         </motion.span>
       ))}
     </div>
+  )
+}
+
+/**
+ * Lo que le gusta (lo que más pide en Fudo y lo que contó) y las ofertas de El Kiosco
+ * armadas con eso: la caja se lo ofrece sin tener que preguntar.
+ */
+function Ofrecele({
+  est, nombre, pase, onOfrecer, onActualizar,
+}: {
+  est: Estrellitas
+  nombre: string
+  pase: string
+  onOfrecer: (s: SugerenciaKiosco) => void
+  onActualizar: (f: Ficha) => void
+}) {
+  const [editando, setEditando] = useState(false)
+  const sugerencias = est.sugerencias ?? []
+  const favoritos = est.favoritos ?? []
+  const g = est.gustos
+  const conGustos = !!g && (g.favoritos.length > 0 || !!g.leche || !!g.dulce_salado || !!g.nota)
+  if (!sugerencias.length && !favoritos.length && !g) return null
+  return (
+    <div className="space-y-2">
+      {sugerencias.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#7d6c64]">
+            <Sparkles className="size-3.5 text-[#e9a400]" aria-hidden /> Ofrecele a {nombre}
+          </p>
+          {sugerencias.map((sg) => {
+            const puede = sg.faltan <= 0
+            return (
+              <motion.button
+                key={sg.item_id}
+                type="button"
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                onClick={() => puede && onOfrecer(sg)}
+                disabled={!puede}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left ring-1 transition active:scale-[0.99]',
+                  puede ? 'bg-[#e8f5f1] ring-[#b7dccf] hover:ring-[#006d5a]' : 'cursor-default bg-white ring-[#ebe6df]',
+                )}
+              >
+                <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-xl', puede ? 'bg-[#006d5a] text-white' : 'bg-[#fff3c4] text-[#8a5410]')}>
+                  {puede ? <Gift className="size-4" aria-hidden /> : <Star className="size-4 fill-current" aria-hidden />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold leading-snug text-[#3d2c24]">{sg.texto.replace(/\btu\b/, 'su').replace(/^Te faltan/, 'Le faltan').replace(/^Ya podés/, 'Ya puede')}</span>
+                  <span className="block text-[11px] text-[#7d6c64]">
+                    {sg.motivo ? `${sg.motivo.replace('pediste', 'pidió').replace('tus gustos', 'sus gustos')} · ` : ''}
+                    {sg.item}
+                    {!puede && sg.producto ? ' · ofrecéselo con su próxima compra' : ''}
+                  </span>
+                </span>
+                {puede && <span className="shrink-0 rounded-lg bg-[#006d5a] px-2.5 py-1.5 text-[11px] font-black text-white">Canjear</span>}
+                {!puede && (
+                  <span className="shrink-0 text-right text-[11px] font-black tabular-nums text-[#8a5410]">
+                    {est.saldo}/{sg.estrellitas}
+                  </span>
+                )}
+              </motion.button>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="flex items-start gap-2 rounded-2xl bg-white px-3 py-2 ring-1 ring-[#ebe6df]">
+        <Heart className="mt-0.5 size-4 shrink-0 fill-[#f5c2c0] text-[#c2413d]" aria-hidden />
+        <div className="min-w-0 flex-1 text-[11.5px] leading-snug text-[#3d2c24]">
+          {favoritos.length > 0 ? (
+            <p>
+              <span className="font-bold">Suele pedir:</span> {favoritos.slice(0, 4).map((f) => (f.veces > 1 && !f.elegido ? `${f.nombre} (${f.veces})` : f.nombre)).join(' · ')}
+            </p>
+          ) : (
+            <p className="text-[#7d6c64]">Todavía no sabemos qué le gusta.</p>
+          )}
+          {g && (g.leche || g.dulce_salado) && (
+            <p className="text-[#7d6c64]">
+              {g.leche ? `Leche ${g.leche.toLowerCase()}` : ''}
+              {g.leche && g.dulce_salado ? ' · ' : ''}
+              {g.dulce_salado ? `Prefiere ${g.dulce_salado === 'los dos' ? 'dulce y salado' : g.dulce_salado}` : ''}
+            </p>
+          )}
+          {g?.nota && <p className="italic text-[#7d6c64]">“{g.nota}”</p>}
+        </div>
+        <button type="button" onClick={() => setEditando(!editando)} className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-[#006d5a]">
+          <Pencil className="size-3" aria-hidden /> {conGustos ? 'Gustos' : 'Anotar'}
+        </button>
+      </div>
+
+      <AnimatePresence>
+        {editando && (
+          <EditorGustos
+            inicial={g ?? null}
+            pase={pase}
+            onCerrar={() => setEditando(false)}
+            onGuardado={(f) => {
+              onActualizar(f)
+              setEditando(false)
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+/** Lo que cuenta el socio en el mostrador: favoritos de la carta, leche, dulce o salado, nota. */
+function EditorGustos({ inicial, pase, onCerrar, onGuardado }: { inicial: GustosClub | null; pase: string; onCerrar: () => void; onGuardado: (f: Ficha) => void }) {
+  const [carta, setCarta] = useState<{ id: string; nombre: string; categoria: string }[] | null>(null)
+  const [q, setQ] = useState('')
+  const [favs, setFavs] = useState<{ id: string; nombre: string }[]>(inicial?.favoritos ?? [])
+  const [leche, setLeche] = useState<GustosClub['leche']>(inicial?.leche ?? null)
+  const [ds, setDs] = useState<GustosClub['dulce_salado']>(inicial?.dulce_salado ?? null)
+  const [nota, setNota] = useState(inicial?.nota ?? '')
+  const [guardando, setGuardando] = useState(false)
+
+  useEffect(() => {
+    postJson<{ carta: { id: string; nombre: string; categoria: string }[] }>('/api/egresados/escanear', { accion: 'carta_gustos' })
+      .then((r) => setCarta(r.carta))
+      .catch((e) => errorToast('No se pudo leer la carta', e))
+  }, [])
+
+  const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const resultados = q.trim().length >= 2 && carta ? carta.filter((c) => norm(c.nombre).includes(norm(q.trim())) && !favs.some((f) => f.id === c.id)).slice(0, 8) : []
+
+  async function guardar() {
+    setGuardando(true)
+    try {
+      const r = await postJson<{ ficha: Ficha }>('/api/egresados/escanear', { accion: 'gustos', pase, favoritos: favs.map((f) => f.id), leche, dulce_salado: ds, nota })
+      onGuardado(r.ficha)
+    } catch (e) {
+      errorToast('No se pudieron guardar los gustos', e)
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  const chip = (activo: boolean) =>
+    cn('h-9 rounded-xl px-3 text-[11.5px] font-bold ring-1 transition active:scale-[0.97]', activo ? 'bg-[#3d2c24] text-white ring-[#3d2c24]' : 'bg-white text-[#3d2c24] ring-[#ebe6df]')
+
+  return (
+    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+      <div className="space-y-3 rounded-2xl bg-white p-3 ring-1 ring-[#ebe6df]">
+        <div>
+          <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#7d6c64]">Lo que le gusta de la carta</p>
+          <div className="flex flex-wrap gap-1.5">
+            {favs.map((f) => (
+              <span key={f.id} className="flex h-9 items-center gap-1 rounded-xl bg-[#3d2c24] pl-3 text-[11.5px] font-bold text-white">
+                {f.nombre}
+                <button type="button" aria-label={`Quitar ${f.nombre}`} onClick={() => setFavs(favs.filter((x) => x.id !== f.id))} className="flex size-9 items-center justify-center">
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              </span>
+            ))}
+          </div>
+          <label className="relative mt-1.5 block">
+            <span className="sr-only">Buscar en la carta</span>
+            <Search className="pointer-events-none absolute left-3 top-3 size-4 text-[#a39e97]" aria-hidden />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={carta ? 'Buscar en la carta (ej. cortado, tostado)' : 'Cargando la carta…'}
+              className="h-10 w-full rounded-xl bg-[#faf8f5] pl-9 pr-3 text-sm text-[#3d2c24] ring-1 ring-[#ebe6df] outline-none focus:ring-[#006d5a]"
+            />
+          </label>
+          {resultados.length > 0 && (
+            <ul className="mt-1 max-h-44 overflow-y-auto rounded-xl ring-1 ring-[#ebe6df]">
+              {resultados.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (favs.length < 12) setFavs([...favs, { id: r.id, nombre: r.nombre }])
+                      setQ('')
+                    }}
+                    className="flex min-h-10 w-full items-center justify-between gap-2 px-3 text-left text-xs hover:bg-[#faf8f5]"
+                  >
+                    <span className="font-semibold text-[#3d2c24]">{r.nombre}</span>
+                    <span className="text-[10px] text-[#a39e97]">{r.categoria}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#7d6c64]">Leche</p>
+          <div className="flex flex-wrap gap-1.5">
+            {LECHES_CLUB.map((l) => (
+              <button key={l} type="button" aria-pressed={leche === l} onClick={() => setLeche(leche === l ? null : l)} className={chip(leche === l)}>
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#7d6c64]">¿Dulce o salado?</p>
+          <div className="flex flex-wrap gap-1.5">
+            {(['dulce', 'salado', 'los dos'] as const).map((d) => (
+              <button key={d} type="button" aria-pressed={ds === d} onClick={() => setDs(ds === d ? null : d)} className={chip(ds === d)}>
+                {d === 'los dos' ? 'Los dos' : d[0].toUpperCase() + d.slice(1)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="block">
+          <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#7d6c64]">Nota</span>
+          <input
+            value={nota}
+            onChange={(e) => setNota(e.target.value.slice(0, 240))}
+            placeholder="Ej. el cortado bien caliente, sin azúcar"
+            className="h-10 w-full rounded-xl bg-[#faf8f5] px-3 text-sm text-[#3d2c24] ring-1 ring-[#ebe6df] outline-none focus:ring-[#006d5a]"
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={onCerrar} className="h-11 rounded-xl text-sm font-bold text-[#7d6c64] ring-1 ring-[#ebe6df]">
+            Cancelar
+          </button>
+          <button type="button" disabled={guardando} onClick={() => void guardar()} className="h-11 rounded-xl bg-[#006d5a] text-sm font-black text-white disabled:opacity-50">
+            {guardando ? 'Guardando…' : 'Guardar gustos'}
+          </button>
+        </div>
+      </div>
+    </motion.div>
   )
 }

@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server'
 import { requireRolActivo } from '@/lib/tienda/auth'
 import { nombreDe } from '@/lib/tienda/staff'
 import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
-import { db, ErrorEgresados, fichaPorId, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
+import { db, ErrorEgresados, fichaPorId, leerPase, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
 import { canjearKiosco, registrarStockCanje, sumarCompra, ventasParaSumar, type DatosVenta } from '@/lib/egresados/estrellitas'
 import { cafeClubValido, descontarCafeClub, descontarCanjeKiosco, detalleCafe, lecheClubValida, type StockClub } from '@/lib/egresados/stock-club'
 import { opcionesDeCanje, validarOpciones } from '@/lib/egresados/combos'
+import { cartaParaGustos, guardarGustos } from '@/lib/egresados/gustos'
 import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 
 // ---------------------------------------------------------------------------
@@ -19,6 +20,8 @@ import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 // { accion: 'opciones', producto, nombre } → grupos de opciones de Fudo del producto (combos como el Clásico)
 // { accion: 'kiosco', pase, item, producto?, producto_nombre?, opciones? } → canje en El Kiosco: gasta
 //   estrellitas y descuenta del stock de ESTE local (su Fudo) la receta del producto y de cada opción
+// { accion: 'carta_gustos' } / { accion: 'gustos', pase, favoritos, leche, dulce_salado, nota } → lo que le
+//   gusta, contado en el mostrador (solo Santa Fe: la carta de la 24 tiene otros ids)
 // En la 24 se reenvía a Santa Fe (dueña del padrón), menos 'ventas', que lee su propio Fudo.
 // ---------------------------------------------------------------------------
 
@@ -60,6 +63,13 @@ export async function POST(request: Request) {
     }
     if (b.accion === 'ventas') {
       return NextResponse.json({ ventas: await ventasParaSumar(sucursalActual(), central ? db() : null) }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (b.accion === 'carta_gustos' || b.accion === 'gustos') {
+      if (!central) throw new ErrorEgresados('Los gustos se anotan desde Santa Fe o desde su libreta.', 409, 'no_disponible')
+      if (b.accion === 'carta_gustos') return NextResponse.json({ carta: await cartaParaGustos() })
+      const id = leerPase(String(b.pase ?? ''))
+      await guardarGustos(id, b)
+      return NextResponse.json({ ficha: await fichaPorId(id) })
     }
     if (b.accion === 'opciones') {
       const grupos = await opcionesDeCanje(db(), typeof b.producto === 'string' ? b.producto : null, typeof b.nombre === 'string' ? b.nombre : null)

@@ -17,6 +17,7 @@ import { extrasLibreta, guardarRedes, verificarContenido } from '@/lib/egresados
 import { avisar, clavePublicaPush, desuscribir, suscribir } from '@/lib/egresados/push'
 import * as club from '@/lib/egresados/club'
 import { leerConfigEstrellitas, leerKiosco } from '@/lib/egresados/estrellitas'
+import { cartaParaGustos, guardarGustos } from '@/lib/egresados/gustos'
 
 // ---------------------------------------------------------------------------
 // /api/egresados/publico — "Mi libreta" desde la landing (solo Santa Fe).
@@ -98,6 +99,14 @@ export async function POST(request: Request) {
         const e = await egresadoDeSesion(token)
         await club.sincronizarDe(e.id)
         return ok({ ok: true })
+      }
+      // Gustos: la carta para elegir y lo que cuenta el socio. Con eso se arman sus ofertas
+      // de El Kiosco (libreta.estrellitas.sugerencias: "te faltan X para tu cortado").
+      case 'carta_gustos':
+        return ok({ carta: await cartaParaGustos() })
+      case 'gustos': {
+        const e = await egresadoDeSesion(token)
+        return ok({ gustos: await guardarGustos(e.id, b) })
       }
       case 'libreta': {
         const e = await egresadoDeSesion(token)

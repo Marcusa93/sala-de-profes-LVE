@@ -334,6 +334,37 @@ export type Estrellitas = {
   reglas: ConfigEstrellitas & { multiplicador: number; plan: PlanId }
   /** Mes de cumpleaños ("MM"), para mostrar en la caja si la compra suma doble. */
   cumple_mes?: string | null
+  /** Lo que más pide (Fudo y canjes del Club), de más a menos. */
+  favoritos?: FavoritoClub[]
+  gustos?: GustosClub | null
+  /** Ofertas armadas con sus gustos: "te faltan X para tu cortado". */
+  sugerencias?: SugerenciaKiosco[]
+}
+
+/** Lo que el socio cuenta de sus gustos (o anota la caja). */
+export type GustosClub = {
+  /** Productos de la carta que le gustan. */
+  favoritos: { id: string; nombre: string }[]
+  leche: LecheClub | null
+  dulce_salado: 'dulce' | 'salado' | 'los dos' | null
+  nota: string | null
+  actualizado_at: string | null
+}
+
+export type FavoritoClub = { nombre: string; veces: number; /** declarado por el socio */ elegido: boolean }
+
+export type SugerenciaKiosco = {
+  item_id: string
+  item: string
+  /** Producto concreto que le gusta y entra en ese premio (ej. "Cortado"). */
+  producto: string | null
+  producto_id: string | null
+  estrellitas: number
+  faltan: number
+  /** Texto listo: "Te faltan 20 estrellitas para tu Cortado". */
+  texto: string
+  /** Por qué se le ofrece: "Lo pediste 6 veces", "Está entre tus gustos". */
+  motivo: string | null
 }
 
 /** Venta de Fudo para sumar estrellitas desde la caja. */
