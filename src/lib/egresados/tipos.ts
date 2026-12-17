@@ -303,6 +303,8 @@ export type ItemKiosco = {
   id: string
   nombre: string
   descripcion: string
+  /** Productos de la carta que se pueden entregar (la caja elige cuál); se descuentan del stock de Fudo. */
+  productos: { id: string; nombre: string }[]
   estrellitas: number
   /** Precio de carta, para medir cuánto cuesta el programa. */
   precio_ref: number
@@ -368,4 +370,24 @@ export type PanelEstrellitas = {
     pasivo_costo: number
   }
   ultimos: (MovimientoEstrellitas & { egresado_id: string; egresado: string; registrado_por: string | null })[]
+  /** Auditoría automática: anomalías sin revisar. */
+  alertas: AlertaEstrellitas[]
+  auditoria_at: string | null
+}
+
+export type GravedadAlerta = 'alta' | 'media' | 'baja'
+
+/** Anomalía que encontró la auditoría automática de las estrellitas. */
+export type AlertaEstrellitas = {
+  id: string
+  regla: string
+  titulo: string
+  gravedad: GravedadAlerta
+  egresado: string | null
+  egresado_id: string | null
+  detalle: string
+  estado: 'abierta' | 'revisada' | 'descartada'
+  nota: string | null
+  revisado_por: string | null
+  created_at: string
 }

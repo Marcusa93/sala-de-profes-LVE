@@ -3,6 +3,8 @@ import { faltaMigracion } from '@/lib/tienda/db'
 import type { TiendaDb } from '@/lib/tienda/db'
 import { db, egresadoPorId, ErrorEgresados, estadoActual, hoyAr, leerPase } from './nucleo'
 import { planEfectivo } from './club'
+import { sucursalActual } from './central'
+import { alertarAnulacionesDe, auditarAnulacion, auditarCanje, auditarCompra, auditarRegalo, leerAlertas } from './auditoria-estrellitas'
 import type {
   ConfigEstrellitas,
   Estrellitas,
@@ -83,6 +85,7 @@ function aItem(r: Record<string, unknown>): ItemKiosco {
     id: r.id as string,
     nombre: String(r.nombre ?? ''),
     descripcion: String(r.descripcion ?? ''),
+    productos: ((r.menu_item_ids as string[] | null) ?? []).map((id) => ({ id, nombre: '' })),
     estrellitas: Number(r.estrellitas ?? 0),
     precio_ref: Number(r.precio_ref ?? 0),
     orden: Number(r.orden ?? 0),
@@ -98,7 +101,16 @@ export async function leerKiosco(admin: TiendaDb = db(), soloActivos = true): Pr
     if (faltaMigracion(error)) return []
     throw error
   }
-  return ((data ?? []) as Record<string, unknown>[]).map(aItem)
+  return conProductos(((data ?? []) as Record<string, unknown>[]).map(aItem), admin)
+}
+
+/** Completa el nombre de los productos de la carta de cada opción del Kiosco. */
+async function conProductos(items: ItemKiosco[], admin: TiendaDb): Promise<ItemKiosco[]> {
+  const ids = [...new Set(items.flatMap((i) => i.productos.map((p) => p.id)))]
+  if (!ids.length) return items
+  const { data } = await admin.from('menu_items').select('id, name').in('id', ids)
+  const nombres = new Map(((data ?? []) as { id: string; name: string }[]).map((m) => [m.id, m.name]))
+  return items.map((i) => ({ ...i, productos: i.productos.filter((p) => nombres.has(p.id)).map((p) => ({ id: p.id, nombre: nombres.get(p.id) as string })) }))
 }
 
 async function multiplicadores(admin: TiendaDb): Promise<Record<PlanId, number>> {
@@ -196,9 +208,49 @@ export function calcularEstrellitas(
 type JsonApiRow = { type: string; id: string; attributes?: Record<string, unknown>; relationships?: Record<string, { data: unknown }> }
 type RespuestaVentas = { data?: JsonApiRow[]; included?: JsonApiRow[] }
 
+type Incluidos = Map<string, JsonApiRow>
+
+/** Lee una venta de Fudo: total, lo que suma, medios y por qué no suma. null si no está cerrada. */
+function analizarVenta(s: JsonApiRow, inc: Incluidos, sucursal: SucursalEgresados): VentaParaSumar | null {
+  const rel = (row: JsonApiRow | undefined, key: string) => row?.relationships?.[key]?.data
+  const a = s.attributes ?? {}
+  if (String(a.saleState) !== 'CLOSED') return null
+  const creada = String(a.closedAt ?? a.createdAt ?? '')
+  if (!creada) return null
+  const total = Number(a.total ?? 0)
+  const tipo = String(a.saleType ?? '')
+  let excluido = 0
+  const medios: string[] = []
+  const pagos = rel(s, 'payments')
+  for (const p of Array.isArray(pagos) ? (pagos as { id: string }[]) : []) {
+    const pago = inc.get(`Payment:${p.id}`)
+    if (!pago || pago.attributes?.canceled) continue
+    const m = rel(pago, 'paymentMethod') as { id?: string } | null
+    const nombre = String(inc.get(`PaymentMethod:${m?.id}`)?.attributes?.name ?? '')
+    if (nombre) medios.push(nombre)
+    if (MEDIOS_SIN_ESTRELLITAS.test(nombre)) excluido += Number(pago.attributes?.amount ?? 0)
+  }
+  const mesaRef = rel(s, 'table') as { id?: string } | null
+  const mesa = mesaRef?.id ? inc.get(`Table:${mesaRef.id}`)?.attributes?.number : null
+  const motivo = tipo === 'DELIVERY' ? 'Delivery: no suma' : total - excluido <= 0 && total > 0 ? 'Pagada con PedidosYa o beneficio del Club' : null
+  return {
+    id: `${sucursal}:${s.id}`,
+    numero: s.id,
+    fecha: creada,
+    total,
+    elegible: motivo ? 0 : Math.max(0, Math.round(total - excluido)),
+    tipo: tipo === 'EAT-IN' ? 'Salón' : tipo === 'TAKEAWAY' ? 'Para llevar' : tipo === 'DELIVERY' ? 'Delivery' : tipo || 'Venta',
+    mesa: mesa != null ? String(mesa) : null,
+    cliente: typeof a.customerName === 'string' && a.customerName.trim() ? a.customerName.trim() : null,
+    medios: [...new Set(medios)],
+    motivo,
+    usada: false,
+  }
+}
+
 /**
  * Últimas ventas cerradas de ESTE local (su propio Fudo), con lo que suma estrellitas.
- * `usadas`: ids de venta que ya sumaron (solo se sabe en Santa Fe; en la 24 lo frena el central).
+ * `usada`: ya sumó (solo se sabe en Santa Fe; en la 24 lo frena el central).
  */
 export async function ventasParaSumar(sucursal: SucursalEgresados, admin: TiendaDb | null): Promise<VentaParaSumar[]> {
   let res: RespuestaVentas
@@ -211,51 +263,34 @@ export async function ventasParaSumar(sucursal: SucursalEgresados, admin: Tienda
       throw new ErrorEgresados('Fudo no respondió. Probá de nuevo en un ratito.', 503, 'fudo')
     }
   }
-  const inc = new Map((res.included ?? []).map((r) => [`${r.type}:${r.id}`, r]))
-  const rel = (row: JsonApiRow | undefined, key: string) => row?.relationships?.[key]?.data
+  const inc: Incluidos = new Map((res.included ?? []).map((r) => [`${r.type}:${r.id}`, r]))
   const desde = Date.now() - HORAS_VENTA * 3600_000
-  const ventas: VentaParaSumar[] = []
-  for (const s of res.data ?? []) {
-    const a = s.attributes ?? {}
-    if (String(a.saleState) !== 'CLOSED') continue
-    const creada = String(a.closedAt ?? a.createdAt ?? '')
-    if (!creada || new Date(creada).getTime() < desde) continue
-    const total = Number(a.total ?? 0)
-    const tipo = String(a.saleType ?? '')
-    let excluido = 0
-    const medios: string[] = []
-    const pagos = rel(s, 'payments')
-    for (const p of Array.isArray(pagos) ? (pagos as { id: string }[]) : []) {
-      const pago = inc.get(`Payment:${p.id}`)
-      if (!pago || pago.attributes?.canceled) continue
-      const m = rel(pago, 'paymentMethod') as { id?: string } | null
-      const nombre = String(inc.get(`PaymentMethod:${m?.id}`)?.attributes?.name ?? '')
-      if (nombre) medios.push(nombre)
-      if (MEDIOS_SIN_ESTRELLITAS.test(nombre)) excluido += Number(pago.attributes?.amount ?? 0)
-    }
-    const mesaRef = rel(s, 'table') as { id?: string } | null
-    const mesa = mesaRef?.id ? inc.get(`Table:${mesaRef.id}`)?.attributes?.number : null
-    const motivo = tipo === 'DELIVERY' ? 'Delivery: no suma' : total - excluido <= 0 && total > 0 ? 'Pagada con PedidosYa o beneficio del Club' : null
-    ventas.push({
-      id: `${sucursal}:${s.id}`,
-      numero: s.id,
-      fecha: creada,
-      total,
-      elegible: motivo ? 0 : Math.max(0, Math.round(total - excluido)),
-      tipo: tipo === 'EAT-IN' ? 'Salón' : tipo === 'TAKEAWAY' ? 'Para llevar' : tipo === 'DELIVERY' ? 'Delivery' : tipo || 'Venta',
-      mesa: mesa != null ? String(mesa) : null,
-      cliente: typeof a.customerName === 'string' && a.customerName.trim() ? a.customerName.trim() : null,
-      medios: [...new Set(medios)],
-      motivo,
-      usada: false,
-    })
-  }
+  const ventas = (res.data ?? [])
+    .map((s) => analizarVenta(s, inc, sucursal))
+    .filter((v): v is VentaParaSumar => !!v && new Date(v.fecha).getTime() >= desde)
   if (admin && ventas.length) {
     const { data } = await admin.from('club_estrellitas').select('fudo_sale_id').eq('tipo', 'compra').eq('anulado', false).in('fudo_sale_id', ventas.map((v) => v.id))
     const usadas = new Set(((data ?? []) as { fudo_sale_id: string }[]).map((r) => r.fudo_sale_id))
     for (const v of ventas) v.usada = usadas.has(v.id)
   }
   return ventas
+}
+
+/**
+ * Relee UNA venta en el Fudo de este servidor. undefined: Fudo no respondió;
+ * null: no existe o no está cerrada.
+ */
+export async function leerVentaFudo(id: string, sucursal: SucursalEgresados): Promise<VentaParaSumar | null | undefined> {
+  const numero = id.split(':')[1] ?? ''
+  if (!/^[\w-]{1,40}$/.test(numero)) return null
+  try {
+    const r = await fudo.fetch<{ data?: JsonApiRow; included?: JsonApiRow[] }>(`/sales/${encodeURIComponent(numero)}?include=payments.paymentMethod,table`)
+    if (!r.data) return null
+    return analizarVenta(r.data, new Map((r.included ?? []).map((x) => [`${x.type}:${x.id}`, x])), sucursal)
+  } catch (e) {
+    if (/Fudo API 404/.test(e instanceof Error ? e.message : '')) return null
+    return undefined
+  }
 }
 
 // --- Sumar y canjear (corren en Santa Fe; la 24 llega por /api/egresados/sucursal) ---------
@@ -285,10 +320,25 @@ export async function sumarCompra(
   const { e, cfg } = await personaHabilitada(pase, admin)
   const id = String(venta.id ?? '')
   if (!/^(santa-fe|24-de-septiembre):[\w-]{1,40}$/.test(id) || !id.startsWith(`${sucursal}:`)) throw new ErrorEgresados('Elegí la venta de Fudo.')
-  const monto = Math.round(Number(venta.elegible))
+  const montoCaja = Math.round(Number(venta.elegible))
+  let monto = montoCaja
+  let fecha = typeof venta.fecha === 'string' && !Number.isNaN(Date.parse(venta.fecha)) ? venta.fecha : new Date().toISOString()
+  // Las ventas de este local se releen en Fudo: cuenta lo que dice Fudo, no lo que mandó la caja.
+  let verificada: boolean | null = null
+  if (sucursal === sucursalActual()) {
+    const real = await leerVentaFudo(id, sucursal)
+    if (real === null) throw new ErrorEgresados('Esa venta no está cerrada en Fudo.', 409, 'no_cerrada')
+    if (real) {
+      if (real.motivo) throw new ErrorEgresados(`Esa venta no suma: ${real.motivo.toLowerCase()}.`, 409, 'no_suma')
+      monto = real.elegible
+      fecha = real.fecha
+      verificada = true
+    } else {
+      verificada = false
+    }
+  }
   if (!Number.isFinite(monto) || monto <= 0) throw new ErrorEgresados('Esa venta no suma estrellitas.', 409, 'no_suma')
   if (monto > 5_000_000) throw new ErrorEgresados('El monto de la venta no es válido.')
-  const fecha = typeof venta.fecha === 'string' && !Number.isNaN(Date.parse(venta.fecha)) ? venta.fecha : new Date().toISOString()
   if (Date.now() - Date.parse(fecha) > HORAS_VENTA * 3600_000) throw new ErrorEgresados('Esa venta es vieja: suman las de hoy y ayer.', 409, 'vieja')
 
   const mult = await multiplicadores(admin)
@@ -297,22 +347,38 @@ export async function sumarCompra(
   if (c.total <= 0) throw new ErrorEgresados(`Suma desde $${cfg.pesos_por_estrellita.toLocaleString('es-AR')}.`, 409, 'no_suma')
 
   const extra = [mult[plan] !== 1 ? `x${String(mult[plan]).replace('.', ',')} por su plan` : null, c.doble === 'finde' ? 'doble de fin de semana' : c.doble === 'cumple' ? 'doble de cumpleaños' : null].filter(Boolean)
-  const { error } = await admin.from('club_estrellitas').insert({
-    egresado_id: e.id,
-    tipo: 'compra',
-    cantidad: c.total,
-    restantes: c.total,
-    vence_el: sumarMeses(hoyAr(), cfg.vence_meses),
-    fudo_sale_id: id,
-    monto,
-    detalle: `Compra de $${monto.toLocaleString('es-AR')}${extra.length ? ` (${extra.join(', ')})` : ''}`,
-    sucursal,
-    registrado_por: registradoPor.slice(0, 120),
-  })
+  const { data: mov, error } = await admin
+    .from('club_estrellitas')
+    .insert({
+      egresado_id: e.id,
+      tipo: 'compra',
+      cantidad: c.total,
+      restantes: c.total,
+      vence_el: sumarMeses(hoyAr(), cfg.vence_meses),
+      fudo_sale_id: id,
+      monto,
+      detalle: `Compra de $${monto.toLocaleString('es-AR')}${extra.length ? ` (${extra.join(', ')})` : ''}`,
+      sucursal,
+      registrado_por: registradoPor.slice(0, 120),
+    })
+    .select('id')
+    .single()
   if (error) {
     if (error.code === '23505') throw new ErrorEgresados('Esa venta ya sumó estrellitas.', 409, 'repetida')
     throw error
   }
+  // Auditoría al momento (no frena la caja)
+  void auditarCompra({
+    egresado_id: e.id,
+    mov_id: (mov as { id: string } | null)?.id ?? null,
+    venta_id: id,
+    monto,
+    monto_caja: verificada ? montoCaja : monto,
+    verificada,
+    fecha_venta: fecha,
+    por: registradoPor,
+    sucursal,
+  })
   const saldo = (await estrellitasDe(e, admin, 1))?.saldo ?? c.total
   void import('./push')
     .then((m) => m.avisar(e.id, { titulo: `Sumaste ${c.total} estrellitas`, cuerpo: `Tenés ${saldo} para canjear en El Kiosco.`, clave: 'estrellitas' }))
@@ -323,14 +389,21 @@ export async function sumarCompra(
 export async function canjearKiosco(
   pase: string,
   kioscoId: string,
+  productoId: string | null,
   sucursal: SucursalEgresados,
   registradoPor: string,
-): Promise<{ egresado_id: string; item: ItemKiosco; saldo: number }> {
+): Promise<{ egresado_id: string; canje_id: string; item: ItemKiosco; producto: { id: string; nombre: string } | null; saldo: number }> {
   const admin = db()
   const { e } = await personaHabilitada(pase, admin)
   const { data: it } = await admin.from('club_kiosco').select('*').eq('id', String(kioscoId ?? '')).eq('activo', true).maybeSingle()
   if (!it) throw new ErrorEgresados('Eso ya no está en El Kiosco.', 404, 'no_encontrado')
-  const item = aItem(it as Record<string, unknown>)
+  const item = (await conProductos([aItem(it as Record<string, unknown>)], admin))[0]
+  let producto: { id: string; nombre: string } | null = null
+  if (item.productos.length === 1) producto = item.productos[0]
+  else if (item.productos.length > 1) {
+    producto = item.productos.find((p) => p.id === productoId) ?? null
+    if (!producto) throw new ErrorEgresados('Elegí qué producto se lleva.')
+  }
 
   const { data: canje, error: errCanje } = await admin
     .from('egresados_canjes')
@@ -338,7 +411,7 @@ export async function canjearKiosco(
       egresado_id: e.id,
       sucursal,
       tipo: 'kiosco',
-      detalle: `${item.nombre} (${item.estrellitas} estrellitas)`,
+      detalle: `${producto && producto.nombre !== item.nombre ? `${item.nombre}: ${producto.nombre}` : item.nombre} (${item.estrellitas} estrellitas)`,
       monto: item.precio_ref,
       registrado_por: registradoPor.slice(0, 120),
       plan: planEfectivo(e),
@@ -351,7 +424,7 @@ export async function canjearKiosco(
     p_egresado: e.id,
     p_cantidad: item.estrellitas,
     p_tipo: 'canje',
-    p_detalle: item.nombre,
+    p_detalle: producto && producto.nombre !== item.nombre ? `${item.nombre}: ${producto.nombre}` : item.nombre,
     p_monto: item.precio_ref,
     p_kiosco: item.id,
     p_canje: canjeId,
@@ -363,14 +436,25 @@ export async function canjearKiosco(
     if (/sin_estrellitas/.test(error.message)) throw new ErrorEgresados('No le alcanzan las estrellitas.', 409, 'sin_estrellitas')
     throw error
   }
-  return { egresado_id: e.id, item, saldo: Number(saldo ?? 0) }
+  return { egresado_id: e.id, canje_id: canjeId, item, producto, saldo: Number(saldo ?? 0) }
 }
 
-/** Al anular un canje del Kiosco desde Consumos: vuelven las estrellitas. */
-export async function devolverCanje(canjeId: string, por: string, admin: TiendaDb = db()): Promise<number> {
-  const { data } = await admin.from('club_estrellitas').select('id, egresado_id, cantidad, detalle, sucursal').eq('canje_id', canjeId).eq('anulado', false).maybeSingle()
-  const m = data as { id: string; egresado_id: string; cantidad: number; detalle: string | null; sucursal: string | null } | null
-  if (!m || m.cantidad >= 0) return 0
+/** Guarda qué se descontó del stock en ese canje y lo audita. */
+export async function registrarStockCanje(
+  canjeId: string,
+  stock: { ok: boolean; mensaje: string } & Record<string, unknown>,
+  o: { egresado_id: string; item: string; por: string },
+  admin: TiendaDb = db(),
+) {
+  await admin.from('club_estrellitas').update({ stock }).eq('canje_id', canjeId).eq('tipo', 'canje')
+  void auditarCanje({ egresado_id: o.egresado_id, canje_id: canjeId, item: o.item, por: o.por, stock })
+}
+
+/** Al anular un canje del Kiosco desde Consumos: vuelven las estrellitas. Devuelve qué se había descontado del stock. */
+export async function devolverCanje(canjeId: string, por: string, admin: TiendaDb = db()): Promise<{ vuelven: number; stock: Record<string, unknown> | null }> {
+  const { data } = await admin.from('club_estrellitas').select('id, egresado_id, cantidad, detalle, sucursal, stock').eq('canje_id', canjeId).eq('anulado', false).maybeSingle()
+  const m = data as { id: string; egresado_id: string; cantidad: number; detalle: string | null; sucursal: string | null; stock: Record<string, unknown> | null } | null
+  if (!m || m.cantidad >= 0) return { vuelven: 0, stock: null }
   const cfg = (await leerConfigEstrellitas(admin)) ?? CONFIG_BASE
   await admin.from('club_estrellitas').update({ anulado: true }).eq('id', m.id)
   const vuelven = -m.cantidad
@@ -385,13 +469,14 @@ export async function devolverCanje(canjeId: string, por: string, admin: TiendaD
     registrado_por: por.slice(0, 120),
   })
   if (error) throw error
-  return vuelven
+  void alertarAnulacionesDe(por, admin).catch(() => {})
+  return { vuelven, stock: m.stock }
 }
 
 // --- Gestión (socio y encargado) ----------------------------------------------------------
 
 /** Estrellitas a mano: trajo a un amigo, historia en Instagram, corrección. Negativo: descuenta. */
-export async function darEstrellitas(egresadoId: string, cantidad: unknown, motivo: unknown, por: string, admin: TiendaDb = db()) {
+export async function darEstrellitas(egresadoId: string, cantidad: unknown, motivo: unknown, por: string, porId: string, admin: TiendaDb = db()) {
   const n = Math.trunc(Number(cantidad))
   const texto = String(motivo ?? '').trim().slice(0, 160)
   if (!Number.isFinite(n) || n === 0 || Math.abs(n) > 2000) throw new ErrorEgresados('Poné cuántas estrellitas (hasta 2.000).')
@@ -401,16 +486,21 @@ export async function darEstrellitas(egresadoId: string, cantidad: unknown, moti
   const cfg = await leerConfigEstrellitas(admin)
   if (!cfg) throw new ErrorEgresados('Falta actualizar la base para usar estrellitas.', 503, 'sin_migracion')
   if (n > 0) {
-    const { error } = await admin.from('club_estrellitas').insert({
-      egresado_id: e.id,
-      tipo: 'extra',
-      cantidad: n,
-      restantes: n,
-      vence_el: sumarMeses(hoyAr(), cfg.vence_meses),
-      detalle: texto,
-      registrado_por: por.slice(0, 120),
-    })
+    const { data, error } = await admin
+      .from('club_estrellitas')
+      .insert({
+        egresado_id: e.id,
+        tipo: 'extra',
+        cantidad: n,
+        restantes: n,
+        vence_el: sumarMeses(hoyAr(), cfg.vence_meses),
+        detalle: texto,
+        registrado_por: por.slice(0, 120),
+      })
+      .select('id')
+      .single()
     if (error) throw error
+    void auditarRegalo({ egresado_id: e.id, mov_id: (data as { id: string }).id, cantidad: n, motivo: texto, por, por_id: porId })
     void import('./push')
       .then((m) => m.avisar(e.id, { titulo: `Te regalamos ${n} estrellitas`, cuerpo: texto, clave: 'estrellitas' }))
       .catch(() => {})
@@ -423,20 +513,26 @@ export async function darEstrellitas(egresadoId: string, cantidad: unknown, moti
     if (/sin_estrellitas/.test(error.message)) throw new ErrorEgresados('No tiene tantas estrellitas para descontar.', 409)
     throw error
   }
+  void auditarRegalo({ egresado_id: e.id, mov_id: null, cantidad: n, motivo: texto, por, por_id: porId })
 }
 
-/** Anula una compra que sumó por error (la venta queda libre para sumarla a quien corresponde). */
-export async function anularCompra(movId: string, admin: TiendaDb = db()) {
-  const { data, error } = await admin
-    .from('club_estrellitas')
-    .update({ anulado: true, restantes: 0 })
-    .eq('id', movId)
-    .in('tipo', ['compra', 'extra', 'bienvenida'])
-    .eq('anulado', false)
-    .select('id')
-    .maybeSingle()
+/** Anula una compra, regalo o bienvenida (la venta queda libre para sumarla a quien corresponde). */
+export async function anularCompra(movId: string, por: string, admin: TiendaDb = db()) {
+  const { data: antes } = await admin.from('club_estrellitas').select('egresado_id, cantidad, restantes').eq('id', movId).in('tipo', ['compra', 'extra', 'bienvenida']).eq('anulado', false).maybeSingle()
+  const a = antes as { egresado_id: string; cantidad: number; restantes: number } | null
+  if (!a) throw new ErrorEgresados('No encontramos ese movimiento.', 404)
+  const { error } = await admin.from('club_estrellitas').update({ anulado: true, restantes: 0 }).eq('id', movId).eq('anulado', false)
   if (error) throw error
-  if (!data) throw new ErrorEgresados('No encontramos ese movimiento.', 404)
+  void auditarAnulacion({ egresado_id: a.egresado_id, mov_id: movId, cantidad: a.cantidad, restantes_antes: a.restantes, por })
+}
+
+/** Productos de la carta para vincular al Kiosco (búsqueda por nombre). */
+export async function buscarCarta(q: unknown, admin: TiendaDb = db()): Promise<{ id: string; nombre: string; receta: boolean; fudo: boolean }[]> {
+  const t = String(q ?? '').trim().replace(/[%,()*]/g, ' ').slice(0, 40)
+  if (t.length < 2) return []
+  const { data, error } = await admin.from('menu_items').select('id, name, recipe_id, fudo_product_id, is_active').ilike('name', `%${t}%`).order('is_active', { ascending: false }).order('name').limit(20)
+  if (error) throw error
+  return ((data ?? []) as { id: string; name: string; recipe_id: string | null; fudo_product_id: string | null }[]).map((m) => ({ id: m.id, nombre: m.name, receta: !!m.recipe_id, fudo: !!m.fudo_product_id }))
 }
 
 function entero(v: unknown, min: number, max: number, nombre: string): number {
@@ -475,6 +571,10 @@ export async function guardarItemKiosco(b: Record<string, unknown>, admin: Tiend
     nombre,
     descripcion: String(b.descripcion ?? '').trim().slice(0, 200),
     estrellitas: entero(b.estrellitas, 1, 100_000, 'Estrellitas'),
+    menu_item_ids: (Array.isArray(b.menu_item_ids) ? b.menu_item_ids : [])
+      .map(String)
+      .filter((x) => /^[0-9a-f-]{36}$/i.test(x))
+      .slice(0, 30),
     precio_ref: Math.max(0, Math.round(Number(b.precio_ref) || 0)),
     orden: Math.trunc(Number(b.orden) || 0),
     activo: b.activo !== false,
@@ -500,7 +600,7 @@ export async function panelEstrellitas(admin: TiendaDb = db()): Promise<PanelEst
   const cfg = await leerConfigEstrellitas(admin)
   if (!cfg) return null
   const hoy = hoyAr()
-  const [kiosco, mult, todos, ultimos] = await Promise.all([
+  const [kiosco, mult, todos, ultimos, alertas, aud] = await Promise.all([
     leerKiosco(admin, false),
     multiplicadores(admin),
     admin.from('club_estrellitas').select('tipo, cantidad, restantes, vence_el, anulado, monto').limit(50_000),
@@ -509,6 +609,8 @@ export async function panelEstrellitas(admin: TiendaDb = db()): Promise<PanelEst
       .select('id, tipo, cantidad, detalle, monto, vence_el, sucursal, anulado, created_at, egresado_id, registrado_por, egresados(nombre)')
       .order('created_at', { ascending: false })
       .limit(80),
+    leerAlertas(admin),
+    admin.from('club_estrellitas_config').select('auditoria_at').eq('id', 1).maybeSingle(),
   ])
   if (todos.error) throw todos.error
   const filas = (todos.data ?? []) as { tipo: string; cantidad: number; restantes: number; vence_el: string | null; anulado: boolean; monto: number }[]
@@ -551,5 +653,7 @@ export async function panelEstrellitas(admin: TiendaDb = db()): Promise<PanelEst
       egresado: ((r.egresados as { nombre?: string } | null)?.nombre ?? '') as string,
       registrado_por: (r.registrado_por as string | null) ?? null,
     })),
+    alertas,
+    auditoria_at: ((aud.data as { auditoria_at?: string | null } | null)?.auditoria_at ?? null),
   }
 }

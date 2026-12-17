@@ -3,8 +3,8 @@ import { requireRolActivo } from '@/lib/tienda/auth'
 import { nombreDe } from '@/lib/tienda/staff'
 import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
 import { db, ErrorEgresados, fichaPorId, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
-import { canjearKiosco, sumarCompra, ventasParaSumar, type DatosVenta } from '@/lib/egresados/estrellitas'
-import { cafeClubValido, descontarCafeClub, detalleCafe, lecheClubValida, type StockClub } from '@/lib/egresados/stock-club'
+import { canjearKiosco, registrarStockCanje, sumarCompra, ventasParaSumar, type DatosVenta } from '@/lib/egresados/estrellitas'
+import { cafeClubValido, descontarCafeClub, descontarCanjeKiosco, detalleCafe, lecheClubValida, type StockClub } from '@/lib/egresados/stock-club'
 import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 
 // ---------------------------------------------------------------------------
@@ -15,7 +15,8 @@ import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 // local (su base y su Fudo). No se carga en Fudo como venta.
 // { accion: 'ventas' } → últimas ventas de Fudo de ESTE local, para sumar estrellitas
 // { accion: 'sumar', pase, venta: { id, elegible, fecha } } → suma estrellitas por esa venta
-// { accion: 'kiosco', pase, item } → canje en El Kiosco (gasta estrellitas)
+// { accion: 'kiosco', pase, item, producto? } → canje en El Kiosco: gasta estrellitas y descuenta
+//   del stock de ESTE local (su Fudo) la receta del producto entregado
 // En la 24 se reenvía a Santa Fe (dueña del padrón), menos 'ventas', que lee su propio Fudo.
 // ---------------------------------------------------------------------------
 
@@ -63,11 +64,28 @@ export async function POST(request: Request) {
       const pase = String(b.pase ?? '')
       const v = (b.venta ?? {}) as Record<string, unknown>
       const venta: DatosVenta = { id: String(v.id ?? ''), elegible: Number(v.elegible ?? 0), fecha: String(v.fecha ?? '') }
-      if (!central) return NextResponse.json(await llamarCentral(String(b.accion), { pase, venta, item: b.item, registrado_por: quien }))
-      const r = b.accion === 'sumar'
-        ? await sumarCompra(pase, venta, sucursalActual(), quien)
-        : await canjearKiosco(pase, String(b.item ?? ''), sucursalActual(), quien)
-      return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
+      const producto = typeof b.producto === 'string' && b.producto ? b.producto : null
+      if (b.accion === 'sumar') {
+        if (!central) return NextResponse.json(await llamarCentral('sumar', { pase, venta, registrado_por: quien }))
+        const r = await sumarCompra(pase, venta, sucursalActual(), quien)
+        return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
+      }
+      type Canje = { egresado_id: string; canje_id: string; item: { nombre: string }; producto: { id: string; nombre: string } | null; saldo: number; ficha: Ficha }
+      const r: Canje = central
+        ? await canjearKiosco(pase, String(b.item ?? ''), producto, sucursalActual(), quien).then(async (x) => ({ ...x, ficha: await fichaPorId(x.egresado_id) }))
+        : await llamarCentral<Canje>('kiosco', { pase, item: b.item, producto, registrado_por: quien })
+      // Stock: se descuenta acá, en el Fudo de este local (como el café del Club)
+      const stock = await descontarCanjeKiosco(db(), {
+        canjeId: r.canje_id,
+        menuItemId: central ? (r.producto?.id ?? null) : null,
+        nombre: r.producto?.nombre ?? r.item.nombre,
+        persona: r.ficha.nombre,
+        userId: auth.user.id,
+      })
+      const datos = { egresado_id: r.egresado_id, item: r.producto?.nombre ?? r.item.nombre, por: quien }
+      if (central) await registrarStockCanje(r.canje_id, stock, datos)
+      else await llamarCentral('kiosco_stock', { canje_id: r.canje_id, stock, ...datos }).catch(() => null)
+      return NextResponse.json({ ...r, stock })
     }
     throw new ErrorEgresados('Acción desconocida.')
   } catch (e) {

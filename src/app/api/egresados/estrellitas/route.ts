@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server'
 import { requireRolActivo } from '@/lib/tienda/auth'
 import { auditar, nombreDe } from '@/lib/tienda/staff'
 import { faltaMigracion } from '@/lib/tienda/db'
-import { modoEgresados, respuestaError } from '@/lib/egresados/central'
+import { modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
 import { db, ErrorEgresados } from '@/lib/egresados/nucleo'
+import { leerAlertas, repasoEstrellitas, revisarAlerta } from '@/lib/egresados/auditoria-estrellitas'
 import {
   anularCompra,
   borrarItemKiosco,
+  buscarCarta,
+  leerVentaFudo,
   darEstrellitas,
   guardarConfigEstrellitas,
   guardarItemKiosco,
@@ -16,7 +19,8 @@ import {
 // ---------------------------------------------------------------------------
 // /api/egresados/estrellitas — gestión de las Estrellitas y El Kiosco (Santa Fe).
 // GET: ajustes, Kiosco, totales (lo que se debe a los socios) y últimos movimientos.
-// POST { accion }: config y item/borrar_item (socio) · dar y anular (socio o encargado).
+// POST { accion }: config y item/borrar_item (socio) · dar, anular, buscar_carta,
+//   alertas, revisar_alerta y auditar (socio o encargado).
 // ---------------------------------------------------------------------------
 
 export const dynamic = 'force-dynamic'
@@ -72,15 +76,30 @@ export async function POST(request: Request) {
       case 'dar': {
         const id = String(b.egresado_id ?? '')
         const quien = (await nombreDe(admin, auth.user.id)) ?? 'Equipo'
-        await darEstrellitas(id, b.cantidad, b.motivo, quien, admin)
+        await darEstrellitas(id, b.cantidad, b.motivo, quien, auth.user.id, admin)
         await auditar(admin, auth.user.id, 'estrellitas_dar', 'egresado', id, `${String(b.cantidad)} estrellitas: ${String(b.motivo ?? '')}`)
         return NextResponse.json({ ok: true })
       }
       case 'anular': {
         const id = String(b.id ?? '')
-        await anularCompra(id, admin)
+        await anularCompra(id, (await nombreDe(admin, auth.user.id)) ?? 'Equipo', admin)
         await auditar(admin, auth.user.id, 'estrellitas_anular', 'club_estrellitas', id, 'Anuló estrellitas')
         return NextResponse.json({ ok: true })
+      }
+      case 'buscar_carta':
+        return NextResponse.json({ productos: await buscarCarta(b.q, admin) })
+      case 'alertas':
+        return NextResponse.json({ alertas: await leerAlertas(admin, true) }, { headers: { 'Cache-Control': 'no-store' } })
+      case 'revisar_alerta': {
+        const quien = (await nombreDe(admin, auth.user.id)) ?? 'Equipo'
+        await revisarAlerta(String(b.id ?? ''), b.estado, b.nota, quien, admin)
+        await auditar(admin, auth.user.id, 'estrellitas_alerta', 'club_estrellitas_alertas', String(b.id ?? ''), `Marcó una alerta como ${b.estado === 'descartada' ? 'descartada' : 'revisada'}`)
+        return NextResponse.json({ ok: true })
+      }
+      case 'auditar': {
+        // Repaso completo ahora (además del automático de cada hora)
+        const r = await repasoEstrellitas((id) => leerVentaFudo(id, sucursalActual()), sucursalActual(), { forzar: true }, admin)
+        return NextResponse.json({ ok: true, resultado: r })
       }
       default:
         throw new ErrorEgresados('Acción desconocida.')

@@ -15,7 +15,7 @@ import { fmtFechaHora, postJson } from './util'
 
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-AR')}`
 
-type Respuesta = { ficha: Ficha; saldo: number; sumadas?: number; doble?: 'finde' | 'cumple' | null; item?: ItemKiosco }
+type Respuesta = { ficha: Ficha; saldo: number; sumadas?: number; doble?: 'finde' | 'cumple' | null; item?: ItemKiosco; stock?: { ok: boolean; mensaje: string } | null }
 
 export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActualizar: (f: Ficha) => void }) {
   const est = ficha.estrellitas
@@ -24,6 +24,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   const [cargando, setCargando] = useState(false)
   const [enviando, setEnviando] = useState<string | null>(null)
   const [elegido, setElegido] = useState<ItemKiosco | null>(null)
+  const [producto, setProducto] = useState<string | null>(null)
   if (!est || !est.reglas.activo || !ficha.puede_consumir) return null
 
   async function traerVentas() {
@@ -59,11 +60,13 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   async function canjear(it: ItemKiosco) {
     setEnviando(it.id)
     try {
-      const r = await postJson<Respuesta>('/api/egresados/escanear', { accion: 'kiosco', pase: ficha.pase, item: it.id })
+      const r = await postJson<Respuesta>('/api/egresados/escanear', { accion: 'kiosco', pase: ficha.pase, item: it.id, producto })
       onActualizar(r.ficha)
-      toast.success(`Canjeó ${it.nombre}`, { description: `En Fudo cargalo con el medio de pago "Club LVE". Le quedan ${r.saldo} estrellitas.`, duration: 8000 })
+      toast.success(`Canjeó ${it.nombre}`, { description: `No lo cargues en Fudo: ya se descontó del stock. Le quedan ${r.saldo} estrellitas.`, duration: 8000 })
+      if (r.stock && !r.stock.ok) toast.warning('Stock sin descontar', { description: `${r.stock.mensaje} Quedó en la auditoría.`, duration: 12000 })
       setModo('nada')
       setElegido(null)
+      setProducto(null)
     } catch (e) {
       errorToast('No se pudo canjear', e)
     } finally {
@@ -165,7 +168,10 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
                     type="button"
                     disabled={!alcanza || !!enviando}
                     aria-pressed={elegido?.id === it.id}
-                    onClick={() => setElegido(it)}
+                    onClick={() => {
+                      setElegido(it)
+                      setProducto(it.productos.length === 1 ? it.productos[0].id : null)
+                    }}
                     className={cn(
                       'flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left ring-1 disabled:opacity-45',
                       elegido?.id === it.id ? 'bg-[#e8f5f1] ring-[#006d5a]' : 'bg-white ring-[#ebe6df]',
@@ -184,17 +190,35 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
               )
             })}
           </ul>
+          {elegido && elegido.productos.length > 1 && (
+            <div className="space-y-1.5 rounded-xl bg-white p-2.5 ring-1 ring-[#ebe6df]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7d6c64]">¿Qué se lleva?</p>
+              <div className="flex flex-wrap gap-2">
+                {elegido.productos.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={producto === p.id}
+                    onClick={() => setProducto(p.id)}
+                    className={cn('h-10 rounded-xl px-3 text-xs font-semibold ring-1', producto === p.id ? 'bg-[#3d2c24] text-white ring-[#3d2c24]' : 'bg-white text-[#3d2c24] ring-[#ebe6df]')}
+                  >
+                    {p.nombre}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {elegido && (
             <button
               type="button"
-              disabled={!!enviando}
+              disabled={!!enviando || (elegido.productos.length > 1 && !producto)}
               onClick={() => void canjear(elegido)}
               className="h-12 w-full rounded-xl bg-[#006d5a] text-sm font-bold text-white disabled:opacity-40"
             >
-              {enviando ? 'Canjeando…' : `Canjear ${elegido.nombre.toLowerCase()} por ${elegido.estrellitas} estrellitas`}
+              {enviando ? 'Canjeando…' : elegido.productos.length > 1 && !producto ? 'Elegí qué se lleva' : `Canjear ${elegido.nombre.toLowerCase()} por ${elegido.estrellitas} estrellitas`}
             </button>
           )}
-          <p className="text-[11px] text-[#7d6c64]">Después cargalo en Fudo con el medio de pago &quot;Club LVE&quot; al precio de lista.</p>
+          <p className="text-[11px] text-[#7d6c64]">No se carga en Fudo: el sistema descuenta del stock de Fudo lo que se entrega.</p>
         </div>
       )}
     </section>

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { modoEgresados, respuestaError, secretoSucursalValido } from '@/lib/egresados/central'
 import { canjesDeSucursal, ErrorEgresados, fichaPorId, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
-import { canjearKiosco, sumarCompra } from '@/lib/egresados/estrellitas'
+import { canjearKiosco, registrarStockCanje, sumarCompra } from '@/lib/egresados/estrellitas'
 import type { SucursalEgresados } from '@/lib/egresados/tipos'
 
 // ---------------------------------------------------------------------------
@@ -38,8 +38,18 @@ export async function POST(request: Request) {
       const v = (b.venta ?? {}) as Record<string, unknown>
       const r = b.accion === 'sumar'
         ? await sumarCompra(String(b.pase ?? ''), { id: String(v.id ?? ''), elegible: Number(v.elegible ?? 0), fecha: String(v.fecha ?? '') }, sucursal, quien)
-        : await canjearKiosco(String(b.pase ?? ''), String(b.item ?? ''), sucursal, quien)
+        : await canjearKiosco(String(b.pase ?? ''), String(b.item ?? ''), typeof b.producto === 'string' ? b.producto : null, sucursal, quien)
       return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
+    }
+    if (b.accion === 'kiosco_stock') {
+      // La 24 avisa qué descontó de su stock en un canje del Kiosco (para la auditoría).
+      const st = (b.stock ?? {}) as Record<string, unknown>
+      await registrarStockCanje(
+        String(b.canje_id ?? ''),
+        { ...st, ok: st.ok === true, mensaje: String(st.mensaje ?? '').slice(0, 300) },
+        { egresado_id: String(b.egresado_id ?? ''), item: String(b.item ?? ''), por: String(b.por ?? 'Equipo 24') },
+      )
+      return NextResponse.json({ ok: true })
     }
     if (b.accion === 'historial') return NextResponse.json({ canjes: await canjesDeSucursal(sucursal, 100) })
     throw new ErrorEgresados('Acción desconocida.')

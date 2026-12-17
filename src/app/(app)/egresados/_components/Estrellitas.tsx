@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import useSWR from 'swr'
-import { Pencil, Plus, Star, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Search, ShieldAlert, Star, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { apiFetcher } from '@/lib/swr/fetchers'
 import { errorToast, successToast } from '@/lib/toast-helpers'
 import { LoadingState } from '@/components/ui/LoadingState'
-import { NOMBRE_MOV_ESTRELLITAS, type ConfigEstrellitas, type EgresadoStaff, type ItemKiosco, type PanelEstrellitas, type PlanId } from '@/lib/egresados/tipos'
+import { NOMBRE_MOV_ESTRELLITAS, type AlertaEstrellitas, type ConfigEstrellitas, type EgresadoStaff, type ItemKiosco, type PanelEstrellitas, type PlanId } from '@/lib/egresados/tipos'
 import { Campo, INPUT, Interruptor, Seccion } from '../../tienda/_components/campos'
 import { fmtFechaHora, postJson } from './util'
 import { usePregunta } from './Pregunta'
@@ -34,6 +34,7 @@ export function Estrellitas({ lista, esSocio }: { lista: EgresadoStaff[]; esSoci
   return (
     <div className="space-y-3">
       {ventana}
+      <Auditoria alertas={data.alertas} ultima={data.auditoria_at} preguntar={preguntar} onCambio={() => void mutate()} />
       <div className="grid grid-cols-2 gap-2">
         <Dato titulo="Sin canjear" valor={t.vivas.toLocaleString('es-AR')} nota={`Se le deben a los socios: ${pesos(t.pasivo_carta)} de carta, unos ${pesos(t.pasivo_costo)} de costo`} destacado />
         <Dato titulo="Entregadas" valor={t.emitidas.toLocaleString('es-AR')} nota="Compras, bienvenidas y regalos" />
@@ -175,7 +176,7 @@ function Reglas({ data, esSocio, onCambio }: { data: PanelEstrellitas; esSocio: 
   )
 }
 
-const VACIO: Omit<ItemKiosco, 'id'> & { id?: string } = { nombre: '', descripcion: '', estrellitas: 50, precio_ref: 0, orden: 0, activo: true }
+const VACIO: Omit<ItemKiosco, 'id'> & { id?: string } = { nombre: '', descripcion: '', productos: [], estrellitas: 50, precio_ref: 0, orden: 0, activo: true }
 
 function Kiosco({
   items, esSocio, preguntar, onCambio,
@@ -192,7 +193,7 @@ function Kiosco({
     if (!edit) return
     setGuardando(true)
     try {
-      await postJson('/api/egresados/estrellitas', { accion: 'item', ...edit })
+      await postJson('/api/egresados/estrellitas', { accion: 'item', ...edit, menu_item_ids: edit.productos.map((p) => p.id) })
       successToast('Guardado en El Kiosco')
       setEdit(null)
       onCambio()
@@ -221,6 +222,9 @@ function Kiosco({
               <span className="block text-[11px] text-[#7d6c64]">
                 {it.estrellitas} estrellitas
                 {it.precio_ref > 0 ? ` · carta ${pesos(it.precio_ref)} · ${pesos(it.precio_ref / it.estrellitas)} por estrellita` : ''}
+              </span>
+              <span className={cn('block text-[11px]', it.productos.length ? 'text-[#7d6c64]' : 'font-semibold text-[#c2413d]')}>
+                {it.productos.length ? `Entrega: ${it.productos.map((p) => p.nombre).join(', ')}` : 'Sin producto de la carta: no descuenta stock'}
               </span>
             </span>
             {esSocio && (
@@ -259,6 +263,7 @@ function Kiosco({
         <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-[#006d5a]/40">
           <Campo label="Nombre">{(id) => <input id={id} className={INPUT} value={edit.nombre} onChange={(e) => setEdit({ ...edit, nombre: e.target.value })} />}</Campo>
           <Campo label="Descripción">{(id) => <input id={id} className={INPUT} value={edit.descripcion} onChange={(e) => setEdit({ ...edit, descripcion: e.target.value })} />}</Campo>
+          <ProductosCarta valor={edit.productos} onChange={(productos) => setEdit({ ...edit, productos })} />
           <div className="grid grid-cols-3 gap-2">
             <Campo label="Estrellitas">{(id) => <input id={id} inputMode="numeric" className={INPUT} value={edit.estrellitas || ''} onChange={(e) => setEdit({ ...edit, estrellitas: Number(e.target.value.replace(/\D/g, '')) || 0 })} />}</Campo>
             <Campo label="Precio carta">{(id) => <input id={id} inputMode="numeric" className={INPUT} value={edit.precio_ref || ''} onChange={(e) => setEdit({ ...edit, precio_ref: Number(e.target.value.replace(/\D/g, '')) || 0 })} />}</Campo>
@@ -349,5 +354,158 @@ function Regalar({ lista, onCambio }: { lista: EgresadoStaff[]; onCambio: () => 
         {guardando ? 'Guardando…' : 'Dar estrellitas'}
       </button>
     </Seccion>
+  )
+}
+
+/** Productos de la carta que entrega esta opción del Kiosco: de ahí sale qué se descuenta del stock de Fudo. */
+function ProductosCarta({ valor, onChange }: { valor: { id: string; nombre: string }[]; onChange: (v: { id: string; nombre: string }[]) => void }) {
+  const [q, setQ] = useState('')
+  const [res, setRes] = useState<{ id: string; nombre: string; receta: boolean; fudo: boolean }[]>([])
+  useEffect(() => {
+    if (q.trim().length < 2) {
+      setRes([])
+      return
+    }
+    const t = setTimeout(() => {
+      postJson<{ productos: typeof res }>('/api/egresados/estrellitas', { accion: 'buscar_carta', q })
+        .then((r) => setRes(r.productos))
+        .catch(() => setRes([]))
+    }, 300)
+    return () => clearTimeout(t)
+  }, [q])
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7d6c64]">Productos de la carta que entrega</p>
+      <div className="flex flex-wrap gap-1.5">
+        {valor.map((p) => (
+          <span key={p.id} className="flex h-9 items-center gap-1 rounded-lg bg-[#e8f5f1] pl-2.5 text-xs font-semibold text-[#005938]">
+            {p.nombre}
+            <button type="button" aria-label={`Quitar ${p.nombre}`} onClick={() => onChange(valor.filter((x) => x.id !== p.id))} className="flex size-9 items-center justify-center">
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </span>
+        ))}
+        {!valor.length && <span className="text-[11px] font-semibold text-[#c2413d]">Sin productos no se descuenta nada del stock.</span>}
+      </div>
+      <label className="relative block">
+        <span className="sr-only">Buscar en la carta</span>
+        <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-[#a39e97]" aria-hidden />
+        <input className={cn(INPUT, 'pl-9')} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar en la carta (ej. medialuna)" />
+      </label>
+      {res.length > 0 && (
+        <ul className="max-h-48 overflow-y-auto rounded-xl ring-1 ring-[#ebe6df]">
+          {res.filter((r) => !valor.some((v) => v.id === r.id)).map((r) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange([...valor, { id: r.id, nombre: r.nombre }])
+                  setQ('')
+                }}
+                className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#faf8f5]"
+              >
+                <span className="font-semibold text-[#3d2c24]">{r.nombre}</span>
+                <span className={cn('shrink-0 text-[10px]', r.receta || r.fudo ? 'text-[#7d6c64]' : 'font-semibold text-[#c2413d]')}>
+                  {r.receta ? 'con receta' : r.fudo ? 'stock del producto en Fudo' : 'sin receta ni Fudo'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+const GRAVEDAD: Record<AlertaEstrellitas['gravedad'], { texto: string; clase: string }> = {
+  alta: { texto: 'Alta', clase: 'bg-[#c2413d] text-white' },
+  media: { texto: 'Media', clase: 'bg-[#f2b705] text-[#3d2c24]' },
+  baja: { texto: 'Baja', clase: 'bg-[#ebe6df] text-[#3d2c24]' },
+}
+
+/** Auditoría automática: lo que encontró y no se revisó todavía. */
+function Auditoria({
+  alertas, ultima, preguntar, onCambio,
+}: {
+  alertas: AlertaEstrellitas[]
+  ultima: string | null
+  preguntar: ReturnType<typeof usePregunta>['preguntar']
+  onCambio: () => void
+}) {
+  const [repasando, setRepasando] = useState(false)
+  const [abierta, setAbierta] = useState(true)
+
+  async function repasar() {
+    setRepasando(true)
+    try {
+      const r = await postJson<{ resultado: string }>('/api/egresados/estrellitas', { accion: 'auditar' })
+      successToast('Auditoría hecha', r.resultado)
+      onCambio()
+    } catch (e) {
+      errorToast('No se pudo auditar', e)
+    } finally {
+      setRepasando(false)
+    }
+  }
+
+  async function revisar(a: AlertaEstrellitas, estado: 'revisada' | 'descartada') {
+    const nota = await preguntar({
+      titulo: estado === 'revisada' ? '¿Qué se hizo?' : '¿Por qué no es un problema?',
+      descripcion: a.detalle,
+      confirmar: estado === 'revisada' ? 'Marcar revisada' : 'Descartar',
+      campo: { etiqueta: 'Nota', placeholder: estado === 'revisada' ? 'Ej. se anuló la compra y se habló con el cajero' : 'Ej. compra grande de un cumpleaños', minimo: 3, max: 300 },
+    })
+    if (nota === null) return
+    try {
+      await postJson('/api/egresados/estrellitas', { accion: 'revisar_alerta', id: a.id, estado, nota })
+      onCambio()
+    } catch (e) {
+      errorToast('No se pudo guardar', e)
+    }
+  }
+
+  const altas = alertas.filter((a) => a.gravedad === 'alta').length
+  return (
+    <section aria-label="Auditoría" className={cn('rounded-2xl p-3 ring-1', alertas.length ? 'bg-[#fef2f2] ring-[#f5c2c0]' : 'bg-white ring-[#ebe6df]')}>
+      <div className="flex items-center gap-2">
+        <ShieldAlert className={cn('size-5 shrink-0', alertas.length ? 'text-[#c2413d]' : 'text-[#006d5a]')} aria-hidden />
+        <button type="button" onClick={() => setAbierta(!abierta)} aria-expanded={abierta} className="min-w-0 flex-1 text-left">
+          <span className="block text-sm font-bold text-[#3d2c24]">
+            {alertas.length ? `Auditoría: ${alertas.length} ${alertas.length === 1 ? 'anomalía' : 'anomalías'} sin revisar${altas ? ` (${altas} graves)` : ''}` : 'Auditoría: todo en orden'}
+          </span>
+          <span className="block text-[11px] text-[#7d6c64]">
+            Revisa sola cada movimiento y repasa todo cada hora{ultima ? ` · último repaso ${fmtFechaHora(ultima)}` : ''}
+          </span>
+        </button>
+        <button type="button" disabled={repasando} onClick={() => void repasar()} className="h-10 shrink-0 rounded-xl bg-white px-3 text-xs font-semibold text-[#3d2c24] ring-1 ring-[#ebe6df] disabled:opacity-50">
+          {repasando ? 'Revisando…' : 'Revisar ahora'}
+        </button>
+      </div>
+      {abierta && alertas.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {alertas.map((a) => (
+            <li key={a.id} className="rounded-xl bg-white p-2.5 ring-1 ring-[#ebe6df]">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-[#3d2c24]">
+                <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-bold', GRAVEDAD[a.gravedad].clase)}>{GRAVEDAD[a.gravedad].texto}</span>
+                {a.titulo}
+              </p>
+              <p className="mt-0.5 text-xs text-[#3d2c24]">{a.detalle}</p>
+              <p className="text-[11px] text-[#7d6c64]">
+                {fmtFechaHora(a.created_at)}
+                {a.egresado ? ` · ${a.egresado}` : ''}
+              </p>
+              <div className="mt-1.5 flex gap-2">
+                <button type="button" onClick={() => void revisar(a, 'revisada')} className="h-9 rounded-lg bg-[#006d5a] px-3 text-[11px] font-semibold text-white">
+                  Revisada
+                </button>
+                <button type="button" onClick={() => void revisar(a, 'descartada')} className="h-9 rounded-lg px-3 text-[11px] font-semibold text-[#7d6c64] ring-1 ring-[#ebe6df]">
+                  No es un problema
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -156,6 +156,13 @@ export const DEFAULT_NOTIFICATION_EVENTS: Record<string, NotificationEventConfig
     target_roles: ['socio', 'encargado'],
     target_user_ids: [],
   },
+  estrellitas_anomalia: {
+    label: 'Anomalía en las estrellitas del Club',
+    description: 'La auditoría automática encontró algo grave en estrellitas, canjes o compras del Club (monto distinto al de Fudo, venta anulada después de sumar, regalos raros, libro que no cierra).',
+    enabled: true,
+    target_roles: ['socio', 'encargado'],
+    target_user_ids: [],
+  },
   tienda_venta_pagada: {
     label: 'Venta web pagada',
     description: 'Mercado Pago confirmó el pago de una venta web (o hay un pago para revisar).',

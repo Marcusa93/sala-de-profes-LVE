@@ -4,7 +4,7 @@ import { auditar, nombreDe } from '@/lib/tienda/staff'
 import { SITIO_WEB } from '@/lib/tienda/web'
 import { faltaMigracion } from '@/lib/tienda/db'
 import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/lib/egresados/central'
-import { devolverCafeClub } from '@/lib/egresados/stock-club'
+import { devolverCafeClub, devolverCanjeKiosco, type StockCanje } from '@/lib/egresados/stock-club'
 import { devolverCanje } from '@/lib/egresados/estrellitas'
 import {
   canjesDeSucursal,
@@ -364,9 +364,16 @@ export async function POST(request: Request) {
           else stock = 'El café se había descontado del stock de la otra sucursal: si hace falta, que lo corrijan allá con un conteo.'
         }
         // Canje del Kiosco: vuelven las estrellitas
+        // y lo descontado del stock vuelve (si se canjeó en este local).
         if (c.tipo === 'kiosco') {
-          const vuelven = await devolverCanje(c.id, quien, admin)
-          if (vuelven) stock = `Le volvieron ${vuelven} estrellitas.`
+          const d = await devolverCanje(c.id, quien, admin)
+          const partes: string[] = []
+          if (d.vuelven) partes.push(`Le volvieron ${d.vuelven} estrellitas.`)
+          if (c.sucursal === sucursalActual()) {
+            const st = await devolverCanjeKiosco(admin, c.id, (d.stock as StockCanje | null) ?? null, auth.user.id)
+            if (st.mensaje) partes.push(st.mensaje)
+          } else partes.push('El producto se había descontado del stock de la otra sucursal: si hace falta, que lo corrijan allá.')
+          stock = partes.join(' ') || null
         }
         return NextResponse.json({ ok: true, stock })
       }

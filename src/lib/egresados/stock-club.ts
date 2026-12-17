@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { syncToFudo } from '@/lib/fudo/stock-sync'
+import { syncToFudo, writeFudoStockDelta } from '@/lib/fudo/stock-sync'
 import { CAFES_CLUB, CAFES_CON_LECHE, LECHES_CLUB, type CafeClub, type LecheClub } from './tipos'
 
 // ---------------------------------------------------------------------------
@@ -146,4 +146,101 @@ export async function devolverCafeClub(admin: Admin, canjeId: string, userId?: s
     console.error('[club stock devolver]', canjeId, e instanceof Error ? e.message : e)
     return { ok: false, mensaje: 'No se pudo devolver al stock.' }
   }
+}
+
+// ---------------------------------------------------------------------------
+// El Kiosco (canje de estrellitas): se descuenta del stock de Fudo lo que se
+// entrega, igual que el café del Club (motivo 'club', con la marca del canje).
+//   - Producto con receta: sus ingredientes (stock_items → Fudo).
+//   - Sin receta pero vinculado a Fudo: el stock del producto en Fudo (−1).
+// No se carga como venta en Fudo (su API no deja crearlas y no es plata).
+// ---------------------------------------------------------------------------
+
+/** Qué se descontó: sirve para devolverlo si se anula y para la auditoría. */
+export type StockCanje = StockClub & { modo: 'receta' | 'producto' | 'nada'; fudo_product_id?: string | null; producto?: string | null }
+
+type ItemCarta = { id: string; name: string; fudo_product_id: string | null; recipes: { recipe_ingredients: { stock_item_id: string; qty_per_portion: number; ingredient_unit: string | null }[] } | null }
+
+async function itemCarta(admin: Admin, id: string | null, nombre: string | null): Promise<ItemCarta | null> {
+  const cols = 'id, name, fudo_product_id, recipes(recipe_ingredients(stock_item_id, qty_per_portion, ingredient_unit))'
+  if (id) {
+    const { data } = await admin.from('menu_items').select(cols).eq('id', id).maybeSingle()
+    if (data) return data as unknown as ItemCarta
+  }
+  // En la otra sucursal los ids de la carta son otros: se busca por nombre.
+  if (nombre) {
+    const { data } = await admin.from('menu_items').select(cols).ilike('name', nombre).order('is_active', { ascending: false }).limit(1)
+    const f = ((data ?? []) as unknown as ItemCarta[])[0]
+    if (f) return f
+  }
+  return null
+}
+
+/** Descuenta del stock (Fudo primero) el producto canjeado. Nunca tira. */
+export async function descontarCanjeKiosco(
+  admin: Admin,
+  o: { canjeId: string; menuItemId: string | null; nombre: string | null; persona: string; userId?: string },
+): Promise<StockCanje> {
+  try {
+    const it = await itemCarta(admin, o.menuItemId, o.nombre)
+    if (!it) return { ok: false, modo: 'nada', mensaje: `${o.nombre ?? 'El producto'} no está en la carta de este local: no se descontó del stock. Avisale al encargado.` }
+    const nota = `Club LVE: canje de estrellitas de ${o.persona} (${it.name}) ${marca(o.canjeId)}`
+    const ingredientes = it.recipes?.recipe_ingredients ?? []
+    if (ingredientes.length) {
+      const faltan: string[] = []
+      let hechos = 0
+      for (const ing of ingredientes) {
+        const { data: item } = await admin.from('stock_items').select('name, unit, current_qty').eq('id', ing.stock_item_id).maybeSingle()
+        const si = item as { name: string; unit: string; current_qty: number } | null
+        if (!si) { faltan.push('insumo inexistente'); continue }
+        const qty = aUnidad(Number(ing.qty_per_portion), ing.ingredient_unit, si.unit)
+        if (qty == null || !(qty > 0)) { faltan.push(`${si.name} (unidad distinta)`); continue }
+        const res = await syncToFudo(admin, ing.stock_item_id, Math.round((Number(si.current_qty) - qty) * 1000) / 1000, o.userId, {
+          reason: 'club',
+          note: nota,
+          deltaOverride: -qty,
+        })
+        if (res.success) hechos++
+        else faltan.push(`${si.name} (${res.error ?? 'error'})`)
+      }
+      if (faltan.length) return { ok: false, modo: 'receta', producto: it.name, mensaje: `No se pudo descontar del stock: ${faltan.join(', ')}. Avisale al encargado.` }
+      return { ok: hechos > 0, modo: 'receta', producto: it.name, mensaje: `${it.name}: descontado del stock.` }
+    }
+    if (it.fudo_product_id) {
+      const res = await writeFudoStockDelta({ fudoProductId: it.fudo_product_id }, -1, {
+        admin,
+        operation: 'club_kiosco',
+        userId: o.userId ?? null,
+        entityType: 'egresados_canje',
+        entityId: o.canjeId,
+        reason: 'club',
+        note: nota,
+      })
+      return res.success
+        ? { ok: true, modo: 'producto', fudo_product_id: it.fudo_product_id, producto: it.name, mensaje: `${it.name}: descontado del stock de Fudo.` }
+        : { ok: false, modo: 'producto', fudo_product_id: it.fudo_product_id, producto: it.name, mensaje: `No se pudo descontar ${it.name} en Fudo: ${res.error ?? 'error'}` }
+    }
+    return { ok: false, modo: 'nada', producto: it.name, mensaje: `${it.name} no tiene receta ni está vinculado a Fudo: no se descontó del stock.` }
+  } catch (e) {
+    console.error('[kiosco stock]', o.canjeId, e instanceof Error ? e.message : e)
+    return { ok: false, modo: 'nada', mensaje: 'No se pudo descontar del stock. Avisale al encargado.' }
+  }
+}
+
+/** Si se anula el canje del Kiosco: devuelve lo descontado (receta por la marca; producto, +1 en Fudo). */
+export async function devolverCanjeKiosco(admin: Admin, canjeId: string, stock: StockCanje | null, userId?: string): Promise<StockClub> {
+  if (stock?.modo === 'producto' && stock.ok && stock.fudo_product_id) {
+    const res = await writeFudoStockDelta({ fudoProductId: stock.fudo_product_id }, 1, {
+      admin,
+      operation: 'club_kiosco_devolucion',
+      userId: userId ?? null,
+      entityType: 'egresados_canje',
+      entityId: canjeId,
+      reason: 'club_return',
+      note: `Club LVE: canje anulado, vuelve al stock ${marca(canjeId)}`,
+    })
+    return res.success ? { ok: true, mensaje: `${stock.producto ?? 'El producto'} volvió al stock de Fudo.` } : { ok: false, mensaje: `No se pudo devolver al stock de Fudo: ${res.error ?? 'error'}` }
+  }
+  const r = await devolverCafeClub(admin, canjeId, userId)
+  return r.ok && r.mensaje ? { ok: true, mensaje: 'Lo canjeado volvió al stock.' } : r
 }

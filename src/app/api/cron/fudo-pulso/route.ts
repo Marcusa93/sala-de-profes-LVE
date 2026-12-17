@@ -14,6 +14,9 @@ import { reintentarCatalogo24 } from '@/lib/produccion/lista'
 import { conexionLve, controlarConexion, refrescarRedes } from '@/lib/egresados/redes'
 import { recordatorios as recordatoriosLibreta } from '@/lib/egresados/push'
 import { mantenimientoClub } from '@/lib/egresados/club'
+import { repasoEstrellitas } from '@/lib/egresados/auditoria-estrellitas'
+import { leerVentaFudo } from '@/lib/egresados/estrellitas'
+import { modoEgresados, sucursalActual } from '@/lib/egresados/central'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/fudo-pulso — cada 10 minutos (pg_cron en Supabase)
@@ -73,6 +76,10 @@ export async function GET(request: NextRequest) {
   await paso('avisos_libreta', () => recordatoriosLibreta())
   // 1d. Club LVE: planes vencidos vuelven a Gratis y se repasan las suscripciones de MP
   await paso('club_lve', () => mantenimientoClub())
+  // 1e. Auditoría de las estrellitas: repaso completo cada hora (las alertas quedan en Gestión)
+  if (modoEgresados() === 'central') {
+    await paso('estrellitas_auditoria', () => repasoEstrellitas((id) => leerVentaFudo(id, sucursalActual()), sucursalActual()))
+  }
 
   if (error) return NextResponse.json({ ok: false, fudo: error, ...out })
 
