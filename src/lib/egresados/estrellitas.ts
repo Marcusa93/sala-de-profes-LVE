@@ -392,6 +392,8 @@ export async function canjearKiosco(
   productoId: string | null,
   sucursal: SucursalEgresados,
   registradoPor: string,
+  /** Opciones elegidas de un combo (ej. "Cortado, 2 Medialuna"): van al detalle del canje. */
+  opcionesTexto = '',
 ): Promise<{ egresado_id: string; canje_id: string; item: ItemKiosco; producto: { id: string; nombre: string } | null; saldo: number }> {
   const admin = db()
   const { e } = await personaHabilitada(pase, admin)
@@ -404,6 +406,8 @@ export async function canjearKiosco(
     producto = item.productos.find((p) => p.id === productoId) ?? null
     if (!producto) throw new ErrorEgresados('Elegí qué producto se lleva.')
   }
+  const extra = String(opcionesTexto ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160)
+  const nombreCanje = `${producto && producto.nombre !== item.nombre ? `${item.nombre}: ${producto.nombre}` : item.nombre}${extra ? ` (${extra})` : ''}`
 
   const { data: canje, error: errCanje } = await admin
     .from('egresados_canjes')
@@ -411,7 +415,7 @@ export async function canjearKiosco(
       egresado_id: e.id,
       sucursal,
       tipo: 'kiosco',
-      detalle: `${producto && producto.nombre !== item.nombre ? `${item.nombre}: ${producto.nombre}` : item.nombre} (${item.estrellitas} estrellitas)`,
+      detalle: `${nombreCanje} · ${item.estrellitas} estrellitas`.slice(0, 200),
       monto: item.precio_ref,
       registrado_por: registradoPor.slice(0, 120),
       plan: planEfectivo(e),
@@ -424,7 +428,7 @@ export async function canjearKiosco(
     p_egresado: e.id,
     p_cantidad: item.estrellitas,
     p_tipo: 'canje',
-    p_detalle: producto && producto.nombre !== item.nombre ? `${item.nombre}: ${producto.nombre}` : item.nombre,
+    p_detalle: nombreCanje.slice(0, 200),
     p_monto: item.precio_ref,
     p_kiosco: item.id,
     p_canje: canjeId,

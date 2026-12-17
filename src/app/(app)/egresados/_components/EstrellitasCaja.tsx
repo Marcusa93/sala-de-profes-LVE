@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { Gift, RefreshCw, Star } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Gift, Minus, Plus, RefreshCw, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { errorToast } from '@/lib/toast-helpers'
@@ -15,6 +15,8 @@ import { fmtFechaHora, postJson } from './util'
 
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-AR')}`
 
+type Grupo = { nombre: string; min: number; max: number; opciones: { id: string; nombre: string }[] }
+
 type Respuesta = { ficha: Ficha; saldo: number; sumadas?: number; doble?: 'finde' | 'cumple' | null; item?: ItemKiosco; stock?: { ok: boolean; mensaje: string } | null }
 
 export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActualizar: (f: Ficha) => void }) {
@@ -25,6 +27,43 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   const [enviando, setEnviando] = useState<string | null>(null)
   const [elegido, setElegido] = useState<ItemKiosco | null>(null)
   const [producto, setProducto] = useState<string | null>(null)
+  // Combo (ej. el Clásico): grupos de opciones de Fudo y cuántas de cada una (clave "grupo|id")
+  const [grupos, setGrupos] = useState<Grupo[] | null>(null)
+  const [cuenta, setCuenta] = useState<Record<string, number>>({})
+  const [errorOpciones, setErrorOpciones] = useState<string | null>(null)
+  const prodElegido = elegido?.productos.find((p) => p.id === producto) ?? null
+  useEffect(() => {
+    setGrupos(null)
+    setCuenta({})
+    setErrorOpciones(null)
+    if (!prodElegido) return
+    let vivo = true
+    postJson<{ grupos: Grupo[] }>('/api/egresados/escanear', { accion: 'opciones', producto: prodElegido.id, nombre: prodElegido.nombre })
+      .then((r) => vivo && setGrupos(r.grupos))
+      .catch((e) => vivo && setErrorOpciones(e instanceof Error ? e.message : 'No se pudieron leer las opciones de Fudo.'))
+    return () => {
+      vivo = false
+    }
+  }, [prodElegido?.id, prodElegido?.nombre]) // eslint-disable-line react-hooks/exhaustive-deps
+  const totalGrupo = (i: number) => Object.entries(cuenta).filter(([k]) => k.startsWith(`${i}|`)).reduce((a, [, n]) => a + n, 0)
+  const faltaGrupo = grupos?.findIndex((g, i) => totalGrupo(i) < g.min) ?? -1
+  const opcionesListas = !prodElegido || (grupos !== null && faltaGrupo < 0)
+  function tocar(i: number, id: string, delta: number) {
+    const g = grupos?.[i]
+    if (!g) return
+    const k = `${i}|${id}`
+    setCuenta((c) => {
+      const n = { ...c }
+      // Grupo de una sola opción: elegir otra reemplaza la anterior
+      if (g.max === 1 && delta > 0) for (const key of Object.keys(n)) if (key.startsWith(`${i}|`)) delete n[key]
+      const total = Object.entries(n).filter(([kk]) => kk.startsWith(`${i}|`)).reduce((a, [, v]) => a + v, 0)
+      if (delta > 0 && total >= g.max) return c
+      const v = Math.max(0, (n[k] ?? 0) + delta)
+      if (v) n[k] = v
+      else delete n[k]
+      return n
+    })
+  }
   if (!est || !est.reglas.activo || !ficha.puede_consumir) return null
 
   async function traerVentas() {
@@ -60,7 +99,18 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   async function canjear(it: ItemKiosco) {
     setEnviando(it.id)
     try {
-      const r = await postJson<Respuesta>('/api/egresados/escanear', { accion: 'kiosco', pase: ficha.pase, item: it.id, producto })
+      const opciones = Object.entries(cuenta).map(([k, cantidad]) => {
+        const [grupo, id] = k.split('|')
+        return { grupo: Number(grupo), id, cantidad }
+      })
+      const r = await postJson<Respuesta>('/api/egresados/escanear', {
+        accion: 'kiosco',
+        pase: ficha.pase,
+        item: it.id,
+        producto,
+        producto_nombre: prodElegido?.nombre ?? null,
+        opciones,
+      })
       onActualizar(r.ficha)
       toast.success(`Canjeó ${it.nombre}`, { description: `No lo cargues en Fudo: ya se descontó del stock. Le quedan ${r.saldo} estrellitas.`, duration: 8000 })
       if (r.stock && !r.stock.ok) toast.warning('Stock sin descontar', { description: `${r.stock.mensaje} Quedó en la auditoría.`, duration: 12000 })
@@ -208,14 +258,52 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
               </div>
             </div>
           )}
+          {prodElegido && errorOpciones && <p className="text-xs font-semibold text-[#c2413d]">{errorOpciones}</p>}
+          {prodElegido && grupos === null && !errorOpciones && <p className="text-xs text-[#7d6c64]">Leyendo las opciones en Fudo…</p>}
+          {grupos?.map((g, i) => (
+            <div key={`${g.nombre}-${i}`} className="space-y-1.5 rounded-xl bg-white p-2.5 ring-1 ring-[#ebe6df]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7d6c64]">
+                {g.nombre} · {g.min === g.max ? `elegí ${g.min}` : g.min > 0 ? `de ${g.min} a ${g.max}` : `opcional, hasta ${g.max}`}
+                {totalGrupo(i) < g.min && <span className="text-[#c2413d]"> · falta</span>}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {g.opciones.map((o) => {
+                  const n = cuenta[`${i}|${o.id}`] ?? 0
+                  return g.max === 1 ? (
+                    <button
+                      key={o.id}
+                      type="button"
+                      aria-pressed={n > 0}
+                      onClick={() => tocar(i, o.id, n > 0 ? -1 : 1)}
+                      className={cn('h-10 rounded-xl px-3 text-xs font-semibold ring-1', n > 0 ? 'bg-[#3d2c24] text-white ring-[#3d2c24]' : 'bg-white text-[#3d2c24] ring-[#ebe6df]')}
+                    >
+                      {o.nombre}
+                    </button>
+                  ) : (
+                    <span key={o.id} className={cn('flex h-10 items-center rounded-xl ring-1', n > 0 ? 'bg-[#3d2c24] text-white ring-[#3d2c24]' : 'bg-white text-[#3d2c24] ring-[#ebe6df]')}>
+                      {n > 0 && (
+                        <button type="button" aria-label={`Una ${o.nombre} menos`} onClick={() => tocar(i, o.id, -1)} className="flex size-10 items-center justify-center">
+                          <Minus className="size-3.5" aria-hidden />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => tocar(i, o.id, 1)} className={cn('flex h-10 items-center gap-1 text-xs font-semibold', n > 0 ? 'pr-3' : 'px-3')}>
+                        {n > 0 ? `${n} ${o.nombre}` : o.nombre}
+                        {n === 0 && <Plus className="size-3.5" aria-hidden />}
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
           {elegido && (
             <button
               type="button"
-              disabled={!!enviando || (elegido.productos.length > 1 && !producto)}
+              disabled={!!enviando || (elegido.productos.length > 1 && !producto) || !opcionesListas}
               onClick={() => void canjear(elegido)}
               className="h-12 w-full rounded-xl bg-[#006d5a] text-sm font-bold text-white disabled:opacity-40"
             >
-              {enviando ? 'Canjeando…' : elegido.productos.length > 1 && !producto ? 'Elegí qué se lleva' : `Canjear ${elegido.nombre.toLowerCase()} por ${elegido.estrellitas} estrellitas`}
+              {enviando ? 'Canjeando…' : elegido.productos.length > 1 && !producto ? 'Elegí qué se lleva' : grupos && faltaGrupo >= 0 ? `Elegí: ${grupos[faltaGrupo].nombre.toLowerCase()}` : `Canjear ${elegido.nombre.toLowerCase()} por ${elegido.estrellitas} estrellitas`}
             </button>
           )}
           <p className="text-[11px] text-[#7d6c64]">No se carga en Fudo: el sistema descuenta del stock de Fudo lo que se entrega.</p>

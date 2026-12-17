@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       const v = (b.venta ?? {}) as Record<string, unknown>
       const r = b.accion === 'sumar'
         ? await sumarCompra(String(b.pase ?? ''), { id: String(v.id ?? ''), elegible: Number(v.elegible ?? 0), fecha: String(v.fecha ?? '') }, sucursal, quien)
-        : await canjearKiosco(String(b.pase ?? ''), String(b.item ?? ''), typeof b.producto === 'string' ? b.producto : null, sucursal, quien)
+        : await canjearKiosco(String(b.pase ?? ''), String(b.item ?? ''), typeof b.producto === 'string' ? b.producto : null, sucursal, quien, typeof b.opciones_texto === 'string' ? b.opciones_texto : '')
       return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
     }
     if (b.accion === 'kiosco_stock') {

@@ -5,6 +5,7 @@ import { llamarCentral, modoEgresados, respuestaError, sucursalActual } from '@/
 import { db, ErrorEgresados, fichaPorId, registrarCanje, verificarCodigo, type DatosCanje } from '@/lib/egresados/nucleo'
 import { canjearKiosco, registrarStockCanje, sumarCompra, ventasParaSumar, type DatosVenta } from '@/lib/egresados/estrellitas'
 import { cafeClubValido, descontarCafeClub, descontarCanjeKiosco, detalleCafe, lecheClubValida, type StockClub } from '@/lib/egresados/stock-club'
+import { opcionesDeCanje, validarOpciones } from '@/lib/egresados/combos'
 import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 
 // ---------------------------------------------------------------------------
@@ -15,8 +16,9 @@ import type { CanjeResumen, Ficha } from '@/lib/egresados/tipos'
 // local (su base y su Fudo). No se carga en Fudo como venta.
 // { accion: 'ventas' } → últimas ventas de Fudo de ESTE local, para sumar estrellitas
 // { accion: 'sumar', pase, venta: { id, elegible, fecha } } → suma estrellitas por esa venta
-// { accion: 'kiosco', pase, item, producto? } → canje en El Kiosco: gasta estrellitas y descuenta
-//   del stock de ESTE local (su Fudo) la receta del producto entregado
+// { accion: 'opciones', producto, nombre } → grupos de opciones de Fudo del producto (combos como el Clásico)
+// { accion: 'kiosco', pase, item, producto?, producto_nombre?, opciones? } → canje en El Kiosco: gasta
+//   estrellitas y descuenta del stock de ESTE local (su Fudo) la receta del producto y de cada opción
 // En la 24 se reenvía a Santa Fe (dueña del padrón), menos 'ventas', que lee su propio Fudo.
 // ---------------------------------------------------------------------------
 
@@ -59,6 +61,10 @@ export async function POST(request: Request) {
     if (b.accion === 'ventas') {
       return NextResponse.json({ ventas: await ventasParaSumar(sucursalActual(), central ? db() : null) }, { headers: { 'Cache-Control': 'no-store' } })
     }
+    if (b.accion === 'opciones') {
+      const grupos = await opcionesDeCanje(db(), typeof b.producto === 'string' ? b.producto : null, typeof b.nombre === 'string' ? b.nombre : null)
+      return NextResponse.json({ grupos }, { headers: { 'Cache-Control': 'no-store' } })
+    }
     if (b.accion === 'sumar' || b.accion === 'kiosco') {
       const quien = (await nombreDe(db(), auth.user.id)) ?? 'Equipo'
       const pase = String(b.pase ?? '')
@@ -70,19 +76,24 @@ export async function POST(request: Request) {
         const r = await sumarCompra(pase, venta, sucursalActual(), quien)
         return NextResponse.json({ ...r, ficha: await fichaPorId(r.egresado_id) })
       }
+      // Combo: las opciones se validan con las reglas de Fudo ANTES de gastar estrellitas.
+      const productoNombre = typeof b.producto_nombre === 'string' ? b.producto_nombre.slice(0, 120) : null
+      const opciones = await validarOpciones(db(), producto, productoNombre, b.opciones)
+      const textoOpciones = opciones.map((x) => (x.cantidad > 1 ? `${x.cantidad} ${x.nombre}` : x.nombre)).join(', ')
       type Canje = { egresado_id: string; canje_id: string; item: { nombre: string }; producto: { id: string; nombre: string } | null; saldo: number; ficha: Ficha }
       const r: Canje = central
-        ? await canjearKiosco(pase, String(b.item ?? ''), producto, sucursalActual(), quien).then(async (x) => ({ ...x, ficha: await fichaPorId(x.egresado_id) }))
-        : await llamarCentral<Canje>('kiosco', { pase, item: b.item, producto, registrado_por: quien })
+        ? await canjearKiosco(pase, String(b.item ?? ''), producto, sucursalActual(), quien, textoOpciones).then(async (x) => ({ ...x, ficha: await fichaPorId(x.egresado_id) }))
+        : await llamarCentral<Canje>('kiosco', { pase, item: b.item, producto, opciones_texto: textoOpciones, registrado_por: quien })
       // Stock: se descuenta acá, en el Fudo de este local (como el café del Club)
       const stock = await descontarCanjeKiosco(db(), {
         canjeId: r.canje_id,
         menuItemId: central ? (r.producto?.id ?? null) : null,
         nombre: r.producto?.nombre ?? r.item.nombre,
         persona: r.ficha.nombre,
+        opciones,
         userId: auth.user.id,
       })
-      const datos = { egresado_id: r.egresado_id, item: r.producto?.nombre ?? r.item.nombre, por: quien }
+      const datos = { egresado_id: r.egresado_id, item: stock.producto ?? r.producto?.nombre ?? r.item.nombre, por: quien }
       if (central) await registrarStockCanje(r.canje_id, stock, datos)
       else await llamarCentral('kiosco_stock', { canje_id: r.canje_id, stock, ...datos }).catch(() => null)
       return NextResponse.json({ ...r, stock })
