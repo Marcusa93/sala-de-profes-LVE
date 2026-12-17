@@ -275,6 +275,8 @@ export async function ventasParaSumar(sucursal: SucursalEgresados, admin: Tienda
   const ventas = (res.data ?? [])
     .map((s) => analizarVenta(s, inc, sucursal))
     .filter((v): v is VentaParaSumar => !!v && new Date(v.fecha).getTime() >= desde)
+    // Fudo ordena por apertura; en la caja importa la última cerrada.
+    .sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha))
   if (admin && ventas.length) {
     const { data } = await admin.from('club_estrellitas').select('fudo_sale_id').eq('tipo', 'compra').eq('anulado', false).in('fudo_sale_id', ventas.map((v) => v.id))
     const usadas = new Set(((data ?? []) as { fudo_sale_id: string }[]).map((r) => r.fudo_sale_id))

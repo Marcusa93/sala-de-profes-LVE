@@ -275,7 +275,7 @@ export function EstrellitasCaja({ ficha, onActualizar }: { ficha: Ficha; onActua
   const hoy = cuantoSuma(est, reglas.pesos_por_estrellita, new Date().toISOString())
   const alcanzan = est.kiosco.filter((k) => k.estrellitas <= est.saldo)
   const proximo = [...est.kiosco].filter((k) => k.estrellitas > est.saldo).sort((a, b) => a.estrellitas - b.estrellitas)[0] ?? null
-  const suman = (ventas ?? []).filter((v) => !v.usada && !v.motivo)
+  const suman = (ventas ?? []).filter((v) => !v.usada && !v.motivo).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha))
   const noSuman = (ventas ?? []).filter((v) => v.usada || v.motivo)
   const ultimaQueSuma = suman[0]?.id ?? null
   const previa = venta ? cuantoSuma(est, venta.elegible, venta.fecha) : null
@@ -893,9 +893,13 @@ function Ofrecele({
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-bold leading-snug text-[#3d2c24]">{sg.texto.replace(/\btu\b/, 'su').replace(/^Te faltan/, 'Le faltan').replace(/^Ya podés/, 'Ya puede')}</span>
                   <span className="block text-[11px] text-[#7d6c64]">
-                    {sg.motivo ? `${sg.motivo.replace('pediste', 'pidió').replace('tus gustos', 'sus gustos')} · ` : ''}
-                    {sg.item}
-                    {!puede && sg.producto ? ' · ofrecéselo con su próxima compra' : ''}
+                    {[
+                      sg.motivo ? sg.motivo.replace('pediste', 'pidió').replace('tus gustos', 'sus gustos') : null,
+                      sg.producto ? sg.item : null,
+                      puede ? null : 'ofrecéselo con su próxima compra',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </span>
                 {puede && <span className="shrink-0 rounded-lg bg-[#006d5a] px-2.5 py-1.5 text-[11px] font-black text-white">Canjear</span>}
