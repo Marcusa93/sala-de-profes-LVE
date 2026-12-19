@@ -46,21 +46,30 @@ export async function GET(request: Request) {
   if (auth.response) return auth.response
   try {
     const admin = createAdminClient() as unknown as SupabaseClient
-    const p = await permisos(admin, auth.user)
-    const pedida = new URL(request.url).searchParams.get('fecha')
+    const real = await permisos(admin, auth.user)
+    const params = new URL(request.url).searchParams
+    const pedida = params.get('fecha')
+    // Vista previa (socios y Joaquín): ver la pantalla como un encargado o como una persona del turno.
+    const como = real.puedeControlar ? params.get('como') : null
+    const comoPersona = como && UUID.test(como) ? como : null
+    const vistaPrevia = como === 'encargado' ? 'encargado' : comoPersona ? 'persona' : null
+    const p: Permisos = vistaPrevia === 'encargado' ? { puedeAsignar: true, puedeControlar: false, editarLista: false }
+      : vistaPrevia === 'persona' ? { puedeAsignar: false, puedeControlar: false, editarLista: false }
+      : real
+    const yoId = comoPersona ?? auth.user.id
     const hoy = fechaOperativa()
-    const fecha = pedida && FECHA.test(pedida) && p.puedeControlar ? pedida : hoy
+    const fecha = pedida && FECHA.test(pedida) && real.puedeControlar ? pedida : hoy
     if (fecha === hoy) await asegurarFijas(admin, fecha)
 
     // Lo del día + lo que sigue abierto de días anteriores (lo que genera la app no se pierde).
     let q = admin.from('turno_tareas').select('*').or(`fecha.eq.${fecha},and(estado.in.(pendiente,asignada),origen.neq.fija)`).order('orden').order('created_at').limit(600)
-    if (!p.puedeAsignar) q = q.eq('asignado_a', auth.user.id)
+    if (!p.puedeAsignar) q = q.eq('asignado_a', yoId)
     const { data, error } = await q
     if (error) return NextResponse.json({ disponible: false })
     const tareas = (data ?? []) as TareaTurno[]
 
     const [personal, venc, lista, semana] = await Promise.all([
-      p.puedeAsignar ? personalDeTurno(admin, hoy) : Promise.resolve([]),
+      real.puedeAsignar ? personalDeTurno(admin, hoy) : Promise.resolve([]),
       admin.from('vencimientos').select('id, producto, cantidad, unidad, vence_el, estado, nota').in('estado', ['activo', 'promo_avisada']).order('vence_el').limit(100),
       p.editarLista ? admin.from('turno_tareas_def').select('*').order('orden') : Promise.resolve({ data: [] }),
       p.puedeControlar
@@ -87,10 +96,12 @@ export async function GET(request: Request) {
       fecha,
       hoy,
       turno: turnoDeAhora(),
-      yo: { id: auth.user.id, ...p },
+      yo: { id: yoId, ...p },
+      vistaPrevia,
+      puedeVerComo: real.puedeControlar,
       tareas,
       nombres,
-      personal: personal.map((x) => ({ id: x.id, nombre: x.nombre, role: x.role, presente: x.presente })),
+      personal: (p.puedeAsignar || real.puedeControlar ? personal : []).map((x) => ({ id: x.id, nombre: x.nombre, role: x.role, presente: x.presente })),
       vencimientos: venc.data ?? [],
       lista: (lista.data ?? []) as Definicion[],
       semana: [...porDia].map(([f, v]) => ({ fecha: f, ...v })).sort((a, b) => a.fecha.localeCompare(b.fecha)),

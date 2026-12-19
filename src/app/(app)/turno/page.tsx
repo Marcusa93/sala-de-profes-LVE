@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import { toast } from 'sonner'
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ClipboardCheck, ExternalLink, Loader2, Plus, RotateCcw, Settings2, Tag, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ClipboardCheck, ExternalLink, Eye, Loader2, Plus, RotateCcw, Settings2, Tag, UserPlus, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { errorToast } from '@/lib/toast-helpers'
 import { LoadingState } from '@/components/ui/LoadingState'
@@ -32,6 +32,8 @@ type Datos = {
   vencimientos: Vencimiento[]
   lista: Definicion[]
   semana: { fecha: string; total: number; hechas: number }[]
+  vistaPrevia: 'encargado' | 'persona' | null
+  puedeVerComo: boolean
 }
 
 const fetcher = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error('No pudimos cargar el checklist'))))
@@ -76,7 +78,9 @@ export default function TurnoPage() {
 function Checklist() {
   const cierre = useSearchParams().get('cierre') === '1'
   const [fecha, setFecha] = useState<string | null>(null)
-  const { data, error, mutate, isLoading } = useSWR<Datos>(`/api/turno${fecha ? `?fecha=${fecha}` : ''}`, fetcher, { refreshInterval: 30_000 })
+  const [como, setComo] = useState('')
+  const qs = new URLSearchParams({ ...(fecha ? { fecha } : {}), ...(como ? { como } : {}) }).toString()
+  const { data, error, mutate, isLoading } = useSWR<Datos>(`/api/turno${qs ? `?${qs}` : ''}`, fetcher, { refreshInterval: 30_000, keepPreviousData: true })
   const [turno, setTurno] = useState<Exclude<Turno, 'dia'> | null>(null)
   const turnoVisto = turno ?? data?.turno ?? 'manana'
 
@@ -122,6 +126,30 @@ function Checklist() {
         )}
       </header>
 
+      {data.puedeVerComo && (
+        <div className={cn('flex flex-wrap items-center gap-2 rounded-2xl p-3 ring-1', data.vistaPrevia ? 'bg-[#eef2ff] ring-[#d5dcf7]' : 'bg-white ring-[#ebe6df]')}>
+          <Eye className="size-4 text-[#3b4bb0]" />
+          <label htmlFor="ver-como" className="text-[13px] font-semibold text-[#3d2c24]">Ver como</label>
+          <select id="ver-como" value={como} onChange={(e) => setComo(e.target.value)}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-[#ebe6df] bg-white px-2 text-sm text-[#3d2c24]">
+            <option value="">Yo (todo, con el control)</option>
+            <option value="encargado">El encargado de turno</option>
+            {data.personal.length > 0 && (
+              <optgroup label="Una persona del turno de hoy">
+                {data.personal.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              </optgroup>
+            )}
+          </select>
+          {data.vistaPrevia && (
+            <p className="w-full text-[12px] text-[#3b4bb0]">
+              {data.vistaPrevia === 'encargado'
+                ? 'Así lo ve el encargado de turno. Es solo para mirar: los botones no hacen nada.'
+                : `Así lo ve ${data.personal.find((p) => p.id === como)?.nombre ?? 'esa persona'}: solo lo que tiene asignado. Es solo para mirar.`}
+            </p>
+          )}
+        </div>
+      )}
+
       {cierre && (
         <div className="flex items-start gap-2 rounded-2xl bg-[#fef2f2] p-3 text-sm text-[#9b2c2a] ring-1 ring-[#f3d0cf]">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -155,7 +183,7 @@ function Checklist() {
       {(abiertasResolver.length > 0 || yo.puedeAsignar) && (
         <Seccion titulo="Para resolver" ayuda="Lo que encontró el sistema o pidieron Joaquín y los socios. Se resuelve acá, sin esperar a que pregunten." cantidad={abiertasResolver.length} destacado>
           {resolver.length === 0 ? <Vacio texto="Nada para resolver. Bien." /> : resolver.map((t) => <Fila key={t.id} t={t} d={data} onCambio={() => mutate()} />)}
-          {yo.puedeAsignar && esHoy && <NuevaTarea personal={data.personal} onCambio={() => mutate()} />}
+          {yo.puedeAsignar && esHoy && !data.vistaPrevia && <NuevaTarea personal={data.personal} onCambio={() => mutate()} />}
         </Seccion>
       )}
 
@@ -175,7 +203,7 @@ function Checklist() {
           </Seccion>
         )}
 
-      <Vencimientos lista={data.vencimientos} onCambio={() => mutate()} />
+      <Vencimientos lista={data.vencimientos} onCambio={() => mutate()} soloVer={!!data.vistaPrevia} />
 
       {yo.puedeControlar && data.semana.length > 0 && <Semana semana={data.semana} />}
       {yo.editarLista && <ListaFija lista={data.lista} onCambio={() => mutate()} />}
@@ -202,7 +230,8 @@ function Vacio({ texto }: { texto: string }) {
 
 function Fila({ t, d, onCambio }: { t: TareaTurno; d: Datos; onCambio: () => void }) {
   const abierta = ABIERTA(t)
-  const puede = d.yo.puedeAsignar || t.asignado_a === d.yo.id
+  const soloVer = !!d.vistaPrevia
+  const puede = (d.yo.puedeAsignar || t.asignado_a === d.yo.id) && !soloVer
   const [abierto, setAbierto] = useState(false)
   const [modo, setModo] = useState<'hecha' | 'no'>('hecha')
   const [dato, setDato] = useState('')
@@ -260,7 +289,7 @@ function Fila({ t, d, onCambio }: { t: TareaTurno; d: Datos; onCambio: () => voi
             <UserPlus className="size-3.5" />
             <select
               value={t.asignado_a ?? ''}
-              disabled={ocupado}
+              disabled={ocupado || soloVer}
               onChange={(e) => e.target.value && void accion({ accion: 'asignar', user_id: e.target.value }, 'Asignada')}
               className="max-w-[9.5rem] bg-transparent text-xs outline-none"
               aria-label="Asignar a"
@@ -282,7 +311,7 @@ function Fila({ t, d, onCambio }: { t: TareaTurno; d: Datos; onCambio: () => voi
             </button>
           </>
         )}
-        {!abierta && d.yo.puedeAsignar && (t.estado === 'hecha' || t.estado === 'no_se_pudo') && t.fecha === d.hoy && (
+        {!abierta && d.yo.puedeAsignar && !soloVer && (t.estado === 'hecha' || t.estado === 'no_se_pudo') && t.fecha === d.hoy && (
           <button type="button" disabled={ocupado} onClick={() => void accion({ accion: 'reabrir' }, 'Reabierta')}
             className="flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#7d6c64] ring-1 ring-[#ebe6df]">
             <RotateCcw className="size-3.5" /> Reabrir
@@ -360,7 +389,7 @@ function NuevaTarea({ personal, onCambio }: { personal: Persona[]; onCambio: () 
   )
 }
 
-function Vencimientos({ lista, onCambio }: { lista: Vencimiento[]; onCambio: () => void }) {
+function Vencimientos({ lista, onCambio, soloVer }: { lista: Vencimiento[]; onCambio: () => void; soloVer: boolean }) {
   const [producto, setProducto] = useState('')
   const [cantidad, setCantidad] = useState('')
   const [unidad, setUnidad] = useState('')
@@ -377,7 +406,7 @@ function Vencimientos({ lista, onCambio }: { lista: Vencimiento[]; onCambio: () 
         <input value={unidad} onChange={(e) => setUnidad(e.target.value)} placeholder="Unidad" className="col-span-2 h-10 rounded-lg border border-[#ebe6df] px-2 text-sm" />
         <input type="date" value={vence} min={hoy} onChange={(e) => setVence(e.target.value)} className="col-span-2 h-10 rounded-lg border border-[#ebe6df] px-1 text-sm" aria-label="Vence el" />
       </div>
-      <button type="button" disabled={ocupado} onClick={async () => {
+      <button type="button" disabled={ocupado || soloVer} onClick={async () => {
         setOcupado(true)
         const ok = await enviar({ accion: 'vencimiento', producto, cantidad: cantidad.replace(',', '.'), unidad, vence_el: vence })
         setOcupado(false)
@@ -395,8 +424,8 @@ function Vencimientos({ lista, onCambio }: { lista: Vencimiento[]; onCambio: () 
                     Vence el {diaMes(v.vence_el)}{v.estado === 'promo_avisada' ? ' · promo avisada' : ''}
                   </p>
                 </div>
-                <button type="button" onClick={async () => { if (await enviar({ accion: 'vencimiento_estado', id: v.id, estado: 'vendido' })) onCambio() }} className="h-8 rounded-lg px-2 text-[11.5px] font-semibold text-[#006d5a] ring-1 ring-[#cfe7df]">Se vendió</button>
-                <button type="button" onClick={async () => { if (await enviar({ accion: 'vencimiento_estado', id: v.id, estado: 'descartado' })) onCambio() }} className="h-8 rounded-lg px-2 text-[11.5px] font-semibold text-[#c2413d] ring-1 ring-[#f3d0cf]">Se tiró</button>
+                <button type="button" disabled={soloVer} onClick={async () => { if (await enviar({ accion: 'vencimiento_estado', id: v.id, estado: 'vendido' })) onCambio() }} className="h-8 rounded-lg px-2 text-[11.5px] font-semibold text-[#006d5a] ring-1 ring-[#cfe7df]">Se vendió</button>
+                <button type="button" disabled={soloVer} onClick={async () => { if (await enviar({ accion: 'vencimiento_estado', id: v.id, estado: 'descartado' })) onCambio() }} className="h-8 rounded-lg px-2 text-[11.5px] font-semibold text-[#c2413d] ring-1 ring-[#f3d0cf]">Se tiró</button>
               </li>
             )
           })}
