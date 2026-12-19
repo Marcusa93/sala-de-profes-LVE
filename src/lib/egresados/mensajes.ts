@@ -15,7 +15,10 @@ import type { TiendaDb } from '@/lib/tienda/db'
 // ---------------------------------------------------------------------------
 
 export type Canal = 'push' | 'mail' | 'ambos'
-export type Segmento =
+/** Cualquier grupo puede llevar `excluir` (personas que no lo reciben). */
+export type Segmento = SegmentoBase & { excluir?: string[] }
+type SegmentoBase =
+  | { tipo: 'personas'; ids: string[] }
   | { tipo: 'todos' }
   | { tipo: 'club' }
   | { tipo: 'abanderados' }
@@ -49,11 +52,14 @@ export type MensajeFila = {
 }
 
 export type Alcance = { total: number; con_avisos: number; con_mail: number }
+export type SocioLista = { id: string; nombre: string; tipo: string; plan: string | null; avisos: boolean; mail: boolean }
 
 export type PanelMensajes = {
   mensajes: MensajeFila[]
   alcance: Alcance & { mail_baja: number; activos: number }
   planes: { id: string; nombre: string }[]
+  /** Todos los activos, para elegir a mano. */
+  socios: SocioLista[]
 }
 
 // --- Baja de mails ---------------------------------------------------------------------
@@ -92,15 +98,29 @@ const NUMERO = (v: unknown, min: number, max: number, def: number) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def
 }
 
+const ID = /^[0-9a-f-]{36}$/i
+const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID.test(x)))].slice(0, 1000) : [])
+
 export function leerSegmento(v: unknown): Segmento {
   const s = (v ?? {}) as Record<string, unknown>
+  const base = leerBase(s)
+  const excluir = ids(s.excluir)
+  return excluir.length ? { ...base, excluir } : base
+}
+
+function leerBase(s: Record<string, unknown>): SegmentoBase {
   switch (s.tipo) {
+    case 'personas': {
+      const lista = ids(s.ids)
+      if (!lista.length) throw new ErrorEgresados('Elegí al menos una persona.')
+      return { tipo: 'personas', ids: lista }
+    }
     case 'club':
     case 'abanderados':
     case 'cumple_mes':
     case 'cerca_premio':
     case 'sin_avisos':
-      return { tipo: s.tipo } as Segmento
+      return { tipo: s.tipo } as SegmentoBase
     case 'plan':
       if (typeof s.plan !== 'string' || !/^[a-z0-9_-]{1,30}$/.test(s.plan)) throw new ErrorEgresados('Elegí el plan.')
       return { tipo: 'plan', plan: s.plan }
@@ -116,7 +136,13 @@ export function leerSegmento(v: unknown): Segmento {
 }
 
 export function textoSegmento(s: Segmento, planes: { id: string; nombre: string }[] = []): string {
+  const menos = s.excluir?.length ? ` (menos ${s.excluir.length})` : ''
+  return textoBase(s, planes) + menos
+}
+
+function textoBase(s: SegmentoBase, planes: { id: string; nombre: string }[]): string {
   switch (s.tipo) {
+    case 'personas': return s.ids.length === 1 ? '1 persona elegida' : `${s.ids.length} personas elegidas`
     case 'todos': return 'Todos (Club y abanderados)'
     case 'club': return 'Todo el Club'
     case 'abanderados': return 'Abanderados'
@@ -178,10 +204,21 @@ async function saldos(admin: TiendaDb, hoy: string): Promise<Map<string, { saldo
 }
 
 export async function resolverSegmento(s: Segmento, admin: TiendaDb = db()): Promise<Persona[]> {
+  const lista = await resolverBase(s, admin)
+  if (!s.excluir?.length) return lista
+  const fuera = new Set(s.excluir)
+  return lista.filter((p) => !fuera.has(p.id))
+}
+
+async function resolverBase(s: SegmentoBase, admin: TiendaDb): Promise<Persona[]> {
   const hoy = hoyAr()
   const todas = await personasActivas(admin)
   const club = todas.filter((p) => p.tipo === 'egresado')
   switch (s.tipo) {
+    case 'personas': {
+      const elegidos = new Set(s.ids)
+      return todas.filter((p) => elegidos.has(p.id))
+    }
     case 'todos':
       return todas
     case 'club':
@@ -230,10 +267,16 @@ async function conAvisos(admin: TiendaDb): Promise<Set<string>> {
   return new Set(((data ?? []) as { egresado_id: string }[]).map((r) => r.egresado_id))
 }
 
-export async function contar(s: Segmento, canal: Canal, admin: TiendaDb = db()): Promise<Alcance & { nombres: string[] }> {
-  const [lista, push] = await Promise.all([resolverSegmento(s, admin), conAvisos(admin)])
+const aSocio = (p: Persona, push: Set<string>): SocioLista => ({ id: p.id, nombre: p.nombre, tipo: p.tipo, plan: p.plan, avisos: push.has(p.id), mail: !!p.email && !p.mail_baja })
+
+/** A cuántos llega y quiénes: `grupo` es todo el grupo (también los sacados, para volver a sumarlos). */
+export async function contar(s: Segmento, canal: Canal, admin: TiendaDb = db()): Promise<Alcance & { nombres: string[]; grupo: SocioLista[] }> {
+  const [grupo, push] = await Promise.all([resolverSegmento({ ...s, excluir: undefined }, admin), conAvisos(admin)])
+  const fuera = new Set(s.excluir ?? [])
+  const lista = grupo.filter((p) => !fuera.has(p.id))
   const mail = (p: Persona) => !!p.email && !p.mail_baja
   return {
+    grupo: grupo.map((p) => aSocio(p, push)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
     total: lista.length,
     con_avisos: canal === 'mail' ? 0 : lista.filter((p) => push.has(p.id)).length,
     con_mail:
@@ -410,6 +453,7 @@ export async function panelMensajes(admin: TiendaDb = db()): Promise<PanelMensaj
       mail_baja: todas.filter((p) => p.mail_baja).length,
     },
     planes: ((planes.data ?? []) as { id: string; nombre: string }[]).map((p) => ({ id: p.id, nombre: p.nombre })),
+    socios: todas.map((p) => aSocio(p, push)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
   }
 }
 

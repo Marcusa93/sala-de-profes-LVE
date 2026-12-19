@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { motion } from '@/components/ui/motion'
-import { Bell, CalendarClock, CheckCheck, Eye, Mail, MailX, Send, Smartphone, Sparkles, Users, X } from 'lucide-react'
+import { Bell, CalendarClock, CheckCheck, ChevronDown, Eye, Mail, MailX, Search, Send, Smartphone, Sparkles, UserCheck, Users, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { apiFetcher } from '@/lib/swr/fetchers'
 import { errorToast, successToast } from '@/lib/toast-helpers'
 import { LoadingState } from '@/components/ui/LoadingState'
-import type { Canal, MensajeFila, PanelMensajes, Segmento } from '@/lib/egresados/mensajes'
+import type { Canal, MensajeFila, PanelMensajes, Segmento, SocioLista } from '@/lib/egresados/mensajes'
 import { INPUT } from '../../tienda/_components/campos'
 import { fmtFechaHora, postJson } from './util'
 import { usePregunta } from './Pregunta'
@@ -20,11 +20,12 @@ import { usePregunta } from './Pregunta'
 // ---------------------------------------------------------------------------
 
 type TipoSeg = Segmento['tipo']
-type Conteo = { total: number; con_avisos: number; con_mail: number; nombres: string[] }
+type Conteo = { total: number; con_avisos: number; con_mail: number; nombres: string[]; grupo: SocioLista[] }
 
 const GRUPOS: { tipo: TipoSeg; texto: string; ayuda: string; dias?: number }[] = [
   { tipo: 'todos', texto: 'Todos', ayuda: 'Club y abanderados activos' },
   { tipo: 'club', texto: 'Todo el Club', ayuda: 'Los socios del Club LVE' },
+  { tipo: 'personas', texto: 'Elegir a mano', ayuda: 'Tildás a quiénes, de la lista' },
   { tipo: 'plan', texto: 'Un plan', ayuda: 'Solo los de un plan' },
   { tipo: 'inactivos', texto: 'Hace rato no vienen', ayuda: 'Sin visitas hace X días', dias: 21 },
   { tipo: 'cerca_premio', texto: 'Cerca de un premio', ayuda: 'O que ya les alcanza para canjear' },
@@ -115,15 +116,25 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
   const [conteo, setConteo] = useState<Conteo | null>(null)
   const [ocupado, setOcupado] = useState<'probar' | 'enviar' | null>(null)
   const [vista, setVista] = useState<'telefono' | 'mail'>('telefono')
+  // Elegir a mano: los tildados. Cualquier otro grupo: los que se sacan de la lista.
+  const [elegidos, setElegidos] = useState<Set<string>>(new Set())
+  const [excluir, setExcluir] = useState<Set<string>>(new Set())
+  useEffect(() => setExcluir(new Set()), [tipo, plan, dias])
 
   const segmento = useMemo<Segmento>(() => {
-    if (tipo === 'plan') return { tipo, plan }
-    if (tipo === 'inactivos' || tipo === 'nuevos' || tipo === 'vencen') return { tipo, dias }
-    return { tipo } as Segmento
-  }, [tipo, plan, dias])
+    if (tipo === 'personas') return { tipo, ids: [...elegidos] }
+    const fuera = excluir.size ? { excluir: [...excluir] } : {}
+    if (tipo === 'plan') return { tipo, plan, ...fuera }
+    if (tipo === 'inactivos' || tipo === 'nuevos' || tipo === 'vencen') return { tipo, dias, ...fuera }
+    return { tipo, ...fuera } as Segmento
+  }, [tipo, plan, dias, elegidos, excluir])
 
   useEffect(() => {
     let vivo = true
+    if (tipo === 'personas' && !elegidos.size) {
+      setConteo({ total: 0, con_avisos: 0, con_mail: 0, nombres: [], grupo: [] })
+      return
+    }
     const t = setTimeout(() => {
       postJson<Conteo>('/api/egresados/mensajes', { accion: 'contar', segmento, canal })
         .then((c) => vivo && setConteo(c))
@@ -133,7 +144,7 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
       vivo = false
       clearTimeout(t)
     }
-  }, [segmento, canal])
+  }, [segmento, canal, tipo, elegidos.size])
 
   const grupo = GRUPOS.find((g) => g.tipo === tipo)
   const listo = titulo.trim().length >= 3 && cuerpo.trim().length >= 5
@@ -185,6 +196,8 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
       setBoton('')
       setUrl('')
       setProgramar(false)
+      setElegidos(new Set())
+      setExcluir(new Set())
       onEnviado()
     } catch (e) {
       errorToast('No se pudo mandar', e)
@@ -256,6 +269,11 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
               <option key={p.id} value={p.id}>{p.nombre}</option>
             ))}
           </select>
+        )}
+        {tipo === 'personas' ? (
+          <ElegirAMano socios={data.socios} elegidos={elegidos} onCambio={setElegidos} />
+        ) : (
+          conteo && conteo.grupo.length > 0 && <QuienesReciben grupo={conteo.grupo} excluir={excluir} onCambio={setExcluir} />
         )}
         {grupo?.dias && (
           <label className="mt-2 flex items-center gap-2 text-xs text-[#3d2c24]">
@@ -344,7 +362,7 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
           conteo.total ? (
             <>
               Le llega a <b>{conteo.total}</b> {conteo.total === 1 ? 'socio' : 'socios'}
-              {conteo.nombres.length ? ` (${conteo.nombres.join(', ')}${conteo.total > conteo.nombres.length ? '…' : ''})` : ''}: {conteo.con_avisos} en el teléfono y {conteo.con_mail} por mail. A todos les queda en Mensajes de su libreta.
+              {excluir.size && tipo !== 'personas' ? ` (sacaste a ${excluir.size})` : ''}: {conteo.con_avisos} en el teléfono y {conteo.con_mail} por mail. A todos les queda en Mensajes de su libreta.
             </>
           ) : (
             'Nadie está en ese grupo por ahora.'
@@ -380,8 +398,11 @@ const ESTADO: Record<MensajeFila['estado'], { texto: string; clase: string }> = 
   cancelado: { texto: 'Cancelado', clase: 'bg-[#f2efeb] text-[#7d6c64]' },
 }
 
-const GRUPO_TXT = (s: Segmento, planes: PanelMensajes['planes']) => {
+const GRUPO_TXT = (s: Segmento, planes: PanelMensajes['planes']) => grupoBase(s, planes) + (s.excluir?.length ? ` · sin ${s.excluir.length}` : '')
+
+const grupoBase = (s: Segmento, planes: PanelMensajes['planes']) => {
   const g = GRUPOS.find((x) => x.tipo === s.tipo)
+  if (s.tipo === 'personas') return s.ids.length === 1 ? '1 persona elegida' : `${s.ids.length} personas elegidas`
   if (s.tipo === 'plan') return `Plan ${planes.find((p) => p.id === s.plan)?.nombre ?? s.plan}`
   if ('dias' in s) return `${g?.texto ?? s.tipo} (${s.dias} días)`
   return g?.texto ?? s.tipo
@@ -450,6 +471,110 @@ function Mini({ icono: I, valor, texto, destacado }: { icono: typeof Users; valo
       <I className={cn('mx-auto size-3.5', destacado ? 'text-[#006d5a]' : 'text-[#7d6c64]')} aria-hidden />
       <p className="text-sm font-black tabular-nums text-[#3d2c24]">{valor}</p>
       <p className="text-[9px] leading-tight text-[#7d6c64]">{texto}</p>
+    </div>
+  )
+}
+
+const NOMBRE_PLAN: Record<string, string> = { gratis: 'Recreo', premium: 'Cuadro de Honor', gold: 'Medalla de Oro' }
+
+function Fila({ s, tildado, onToggle }: { s: SocioLista; tildado: boolean; onToggle: () => void }) {
+  return (
+    <li>
+      <label className={cn('flex min-h-11 cursor-pointer items-center gap-2.5 px-3 py-1.5', !tildado && 'opacity-60')}>
+        <input type="checkbox" checked={tildado} onChange={onToggle} className="size-4 shrink-0 accent-[#006d5a]" />
+        <span className="min-w-0 flex-1">
+          <span className={cn('block truncate text-xs font-semibold text-[#3d2c24]', !tildado && 'line-through')}>{s.nombre}</span>
+          <span className="block text-[10px] text-[#7d6c64]">{s.tipo === 'abanderado' ? 'Abanderado' : NOMBRE_PLAN[s.plan ?? 'gratis'] ?? 'Club'}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1" aria-label={s.avisos ? (s.mail ? 'Con avisos y mail' : 'Con avisos') : s.mail ? 'Solo mail' : 'Sin avisos ni mail'}>
+          <Smartphone className={cn('size-3.5', s.avisos ? 'text-[#006d5a]' : 'text-[#d9d3cb]')} aria-hidden />
+          <Mail className={cn('size-3.5', s.mail ? 'text-[#006d5a]' : 'text-[#d9d3cb]')} aria-hidden />
+        </span>
+      </label>
+    </li>
+  )
+}
+
+function useFiltro(lista: SocioLista[]) {
+  const [q, setQ] = useState('')
+  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const visibles = q.trim() ? lista.filter((s) => norm(s.nombre).includes(norm(q.trim()))) : lista
+  const buscador = lista.length > 6 && (
+    <label className="relative block border-b border-[#f0ebe4]">
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#a39e97]" aria-hidden />
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre" aria-label="Buscar por nombre" className="h-10 w-full bg-transparent pl-9 pr-3 text-xs text-[#3d2c24] focus:outline-none" />
+    </label>
+  )
+  return { visibles, buscador }
+}
+
+/** Elegir a mano: todos los activos, se tilda a quiénes. */
+function ElegirAMano({ socios, elegidos, onCambio }: { socios: SocioLista[]; elegidos: Set<string>; onCambio: (s: Set<string>) => void }) {
+  const { visibles, buscador } = useFiltro(socios)
+  const toggle = (id: string) => {
+    const n = new Set(elegidos)
+    if (n.has(id)) n.delete(id)
+    else n.add(id)
+    onCambio(n)
+  }
+  return (
+    <div className="mt-2 overflow-hidden rounded-xl ring-1 ring-[#ebe6df]">
+      <div className="flex items-center justify-between gap-2 bg-[#f7f4ef] px-3 py-2">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-[#3d2c24]">
+          <UserCheck className="size-4 text-[#006d5a]" aria-hidden /> {elegidos.size} de {socios.length} socios activos
+        </p>
+        <div className="flex gap-2 text-[11px] font-semibold text-[#006d5a]">
+          <button type="button" className="min-h-8" onClick={() => onCambio(new Set([...elegidos, ...visibles.map((s) => s.id)]))}>Tildar todos</button>
+          <button type="button" className="min-h-8" onClick={() => onCambio(new Set())}>Ninguno</button>
+        </div>
+      </div>
+      {buscador}
+      <ul className="max-h-72 divide-y divide-[#f5f0ea] overflow-y-auto">
+        {visibles.map((s) => (
+          <Fila key={s.id} s={s} tildado={elegidos.has(s.id)} onToggle={() => toggle(s.id)} />
+        ))}
+        {!visibles.length && <li className="px-3 py-3 text-center text-xs text-[#7d6c64]">No hay nadie con ese nombre.</li>}
+      </ul>
+    </div>
+  )
+}
+
+/** Cualquier grupo: ver quiénes lo reciben y destildar a los que no. */
+function QuienesReciben({ grupo, excluir, onCambio }: { grupo: SocioLista[]; excluir: Set<string>; onCambio: (s: Set<string>) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const { visibles, buscador } = useFiltro(grupo)
+  const reciben = grupo.length - grupo.filter((s) => excluir.has(s.id)).length
+  const toggle = (id: string) => {
+    const n = new Set(excluir)
+    if (n.has(id)) n.delete(id)
+    else n.add(id)
+    onCambio(n)
+  }
+  return (
+    <div className="mt-2 overflow-hidden rounded-xl ring-1 ring-[#ebe6df]">
+      <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className="flex min-h-11 w-full items-center justify-between gap-2 bg-[#f7f4ef] px-3 text-left text-xs font-semibold text-[#3d2c24]">
+        <span className="flex items-center gap-1.5">
+          <Users className="size-4 text-[#006d5a]" aria-hidden />
+          Ver quiénes lo reciben ({reciben}{excluir.size ? ` de ${grupo.length}` : ''})
+        </span>
+        <ChevronDown className={cn('size-4 text-[#7d6c64] transition-transform', abierto && 'rotate-180')} aria-hidden />
+      </button>
+      {abierto && (
+        <>
+          <p className="border-b border-[#f0ebe4] px-3 py-1.5 text-[10px] text-[#7d6c64]">Destildá a quien no querés que le llegue.</p>
+          {buscador}
+          <ul className="max-h-72 divide-y divide-[#f5f0ea] overflow-y-auto">
+            {visibles.map((s) => (
+              <Fila key={s.id} s={s} tildado={!excluir.has(s.id)} onToggle={() => toggle(s.id)} />
+            ))}
+          </ul>
+          {excluir.size > 0 && (
+            <button type="button" onClick={() => onCambio(new Set())} className="min-h-10 w-full border-t border-[#f0ebe4] text-[11px] font-semibold text-[#006d5a]">
+              Volver a incluir a todos
+            </button>
+          )}
+        </>
+      )}
     </div>
   )
 }
