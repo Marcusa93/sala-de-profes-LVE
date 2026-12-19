@@ -6,6 +6,7 @@ import { VENUE } from '@/lib/attendance/venue'
 import { isManagerOrAbove } from '@/lib/roles'
 import { fechaOperativa, cargarDatosCierre, cierrePrevisto } from '@/lib/attendance/jornada'
 import { esRedDelLocal, ipDelPedido } from '@/lib/attendance/red-local'
+import { pendientesDeCierre } from '@/lib/turno/checklist'
 
 // ---------------------------------------------------------------------------
 // Haversine — server-safe, no browser APIs
@@ -224,6 +225,17 @@ export async function POST(request: Request) {
 
   if (!openRecord) {
     return NextResponse.json({ error: 'No hay ingreso abierto para cerrar' }, { status: 400 })
+  }
+
+  // Encargado o cajero de turno: antes de irse, cada tarea del checklist de su
+  // turno queda hecha o con el motivo de por qué no se pudo (pedido de Marco, 19/12).
+  const pendientes = await pendientesDeCierre(admin, user.id)
+  if (pendientes.length > 0) {
+    return NextResponse.json({
+      error: `Antes de fichar la salida, cerrá el checklist del turno: ${pendientes.length} sin cerrar (${pendientes.slice(0, 3).join(', ')}${pendientes.length > 3 ? '…' : ''}). Marcalas hechas o «No se pudo» con el motivo.`,
+      code: 'CHECKLIST_PENDIENTE',
+      pendientes,
+    }, { status: 409 })
   }
 
   const { data: updated, error: updateError } = await admin

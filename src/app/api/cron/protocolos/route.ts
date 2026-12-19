@@ -3,13 +3,15 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { procesarAvisos } from '@/lib/protocolos/protocolos'
 import { borrarFotosViejas } from '@/lib/protocolos/fotos'
 import { procesarAvisosAgenda } from '@/lib/agenda/servidor'
+import { procesarChecklist } from '@/lib/turno/checklist'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/protocolos — cada 5 minutos (lo dispara pg_cron desde Supabase,
 // porque Vercel Hobby solo permite crons diarios). Manda los avisos de los
 // protocolos con horario: "es la hora", "sigue sin asignar", "falta
 // completar" y "no se hizo". Es idempotente: cada aviso sale una sola vez.
-// También borra las fotos con más de 60 días (la tarea queda registrada).
+// También borra las fotos con más de 60 días (la tarea queda registrada) y
+// corre el checklist del turno de los encargados (lib/turno/checklist).
 // ---------------------------------------------------------------------------
 
 export const dynamic = 'force-dynamic'
@@ -29,7 +31,12 @@ export async function GET(request: NextRequest) {
       console.error('[cron/protocolos] agenda', err)
       return null
     })
-    return NextResponse.json({ ok: true, enviados, fotosBorradas, agenda })
+    // Checklist del turno: tareas fijas, lo que detecta la app, avisos y resumen.
+    const checklist = await procesarChecklist(admin).catch((err) => {
+      console.error('[cron/protocolos] checklist', err)
+      return null
+    })
+    return NextResponse.json({ ok: true, enviados, fotosBorradas, agenda, checklist })
   } catch (err) {
     console.error('[cron/protocolos]', err)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

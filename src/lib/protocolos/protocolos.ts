@@ -202,7 +202,7 @@ export function candidatosPara(personal: Persona[], t: Pick<Tarea, 'fecha' | 'ho
 }
 
 /** A quién avisar para asignar: encargados de turno fichados → con turno de encargado hoy → todos los encargados. */
-async function encargadosDeTurno(admin: SupabaseClient, fecha: string): Promise<string[]> {
+export async function encargadosDeTurno(admin: SupabaseClient, fecha: string): Promise<string[]> {
   const personal = await personalDeTurno(admin, fecha)
   const esEnc = (r: string) => (ROLES_ENCARGADO_TURNO as readonly string[]).includes(r)
   const fichados = personal.filter((p) => p.presente && esEnc(p.role)).map((p) => p.id)

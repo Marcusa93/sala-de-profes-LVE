@@ -238,6 +238,9 @@ export default function MiTurnoPage() {
       if (!res.ok) {
         if (data.code === 'OUT_OF_RANGE') {
           toast.error(`Estás a ${data.distance_m}m del local. Necesitás estar en La Vieja Escuela.`)
+        } else if (data.code === 'CHECKLIST_PENDIENTE') {
+          toast.error(data.error, { duration: 8000 })
+          window.location.href = '/turno?cierre=1'
         } else if (data.code === 'GPS_REQUIRED') {
           toast.error('Activá el GPS de tu dispositivo para poder fichar.')
         } else {

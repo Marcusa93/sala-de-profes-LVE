@@ -163,6 +163,7 @@ const SOCIO_MORE: ExpandableNavItem = {
     {
       label: 'Salón',
       items: [
+        { label: 'Checklist del turno', href: '/turno', icon: ClipboardCheck, description: 'Apertura, cierre y lo que hay que resolver: asignar y registrar' },
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Baño, tolva y descartables: asignar, foto y registro' },
         { label: 'Descartables', href: '/stock/descartables', icon: Package, description: 'Vasos y tapas que se descuentan solos al vender para llevar' },
         { label: 'Salón', href: '/salon', icon: Armchair, description: 'Tareas y control del servicio' },
@@ -245,6 +246,7 @@ const ENCARGADO_MORE: ExpandableNavItem = {
     {
       label: 'Salón',
       items: [
+        { label: 'Checklist del turno', href: '/turno', icon: ClipboardCheck, description: 'Apertura, cierre y lo que hay que resolver: asignar y registrar' },
         { label: 'Protocolos', href: '/protocolos', icon: Sparkles, description: 'Baño, tolva y descartables: asignar, foto y registro' },
         { label: 'Descartables', href: '/stock/descartables', icon: Package, description: 'Vasos y tapas que se descuentan solos al vender para llevar' },
         { label: 'Salón', href: '/salon', icon: Armchair, description: 'Servicio y tareas del salón' },

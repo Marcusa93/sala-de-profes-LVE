@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { ActivarAvisos } from '@/components/push/ActivarAvisos'
 import { ProtocolosHoy } from '@/components/protocolos/ProtocolosHoy'
 import { AgendaHoy } from '@/components/hoy/AgendaHoy'
+import { ChecklistHoy } from '@/components/hoy/ChecklistHoy'
 import Link from 'next/link'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale/es'
@@ -318,6 +319,7 @@ export default function HoyPage() {
       <div className="mx-auto max-w-2xl space-y-4 pb-28">
         {GreetingHeader}
         <ActivarAvisos />
+        <ChecklistHoy />
         <ProtocolosHoy />
         <FadeIn delay={0.03}>
           <AskBar
@@ -605,6 +607,7 @@ export default function HoyPage() {
       )}
 
       <ActivarAvisos />
+      <ChecklistHoy />
       <ProtocolosHoy />
       {/* Agenda: control de stock y aceite de la freidora (quién y cuándo) */}
       <AgendaHoy />
