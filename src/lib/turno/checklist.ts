@@ -46,21 +46,46 @@ export const ABIERTAS: Estado[] = ['pendiente', 'asignada']
 export const NOMBRE_TURNO: Record<Turno, string> = { manana: 'Turno mañana', tarde: 'Turno tarde', dia: 'Del día' }
 export const ESCALA_MIN = 60
 /** Plazo de lo que genera la app: tiempo para resolverlo antes del aviso. */
-const PLAZO_SISTEMA_MIN = 180
 
 // --- Ajustes (app_settings «turno_checklist») ----------------------------------
 
-export type Ajustes = { inicio: string | null; bloquear_salida: boolean }
+export type Ajustes = { inicio: string | null; bloquear_salida: boolean; bloquear_desde: string | null }
 
 /** inicio (AAAA-MM-DD): antes de esa fecha la lista se arma y se ve, pero no se manda ningún aviso. */
 export async function leerAjustes(admin: SupabaseClient): Promise<Ajustes> {
   const { data } = await admin.from('app_settings').select('value').eq('key', 'turno_checklist').maybeSingle()
   const v = ((data as { value?: Record<string, unknown> } | null)?.value ?? {}) as Record<string, unknown>
-  const inicio = typeof v.inicio === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.inicio) ? v.inicio : null
-  return { inicio, bloquear_salida: v.bloquear_salida === true }
+  const dia = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null)
+  return { inicio: dia(v.inicio), bloquear_salida: v.bloquear_salida === true, bloquear_desde: dia(v.bloquear_desde) }
 }
 
 export const enMarcha = (a: Ajustes, fecha: string) => !a.inicio || fecha >= a.inicio
+/** bloquear_salida lo prende ya; bloquear_desde, a partir de esa fecha. */
+export const bloqueaSalida = (a: Ajustes, fecha: string) =>
+  enMarcha(a, fecha) && (a.bloquear_salida || (!!a.bloquear_desde && fecha >= a.bloquear_desde))
+
+// --- «Para resolver»: de a pocas ------------------------------------------------
+
+/** El encargado ve de a 5 lo que encontró el sistema; cuando cierra una, entra la siguiente. */
+export const TOPE_RESOLVER = 5
+const PRIORIDAD: Record<string, number> = { tienda: 0, control: 1, vence: 2, compra: 3, produccion: 4, stock: 5 }
+/** Lo que genera la app (sistema o un control externo): entra en la fila de a 5 y no tiene hora límite propia. */
+export const enFila = (t: Pick<TareaTurno, 'origen'>) => t.origen === 'sistema' || t.origen === 'externa'
+
+/** Ids de lo que el encargado tiene a la vista: lo asignado, siempre; de lo sin asignar, las 5 más urgentes. */
+export function visiblesParaEncargado(abiertas: TareaTurno[]): Set<string> {
+  const ids = new Set<string>()
+  const libres: TareaTurno[] = []
+  for (const t of abiertas) {
+    if (!enFila(t) || t.asignado_a) ids.add(t.id)
+    else libres.push(t)
+  }
+  libres
+    .sort((a, b) => (PRIORIDAD[a.tipo ?? ''] ?? 9) - (PRIORIDAD[b.tipo ?? ''] ?? 9) || a.created_at.localeCompare(b.created_at))
+    .slice(0, TOPE_RESOLVER)
+    .forEach((t) => ids.add(t.id))
+  return ids
+}
 
 /** Plazo por defecto de cada momento del turno (si la tarea no tiene hora). */
 const LIMITE: Record<Turno, Record<Momento, string>> = {
@@ -300,7 +325,7 @@ export async function detectar(admin: SupabaseClient, ahora = new Date()): Promi
     const filas = hallados.filter((h) => !yaAbiertas.has(h.ref)).map((h) => ({
       fecha, turno: 'dia', origen: 'sistema', tipo: d.tipo, ref: h.ref, clave: `sis:${d.tipo}:${h.ref}:${fecha}`, momento: 'turno',
       titulo: h.titulo.slice(0, 140), detalle: h.detalle, enlace_url: h.enlace_url, pide: h.pide ?? 'check', pide_etiqueta: h.pide_etiqueta ?? null,
-      orden: 5, limite_at: new Date(ahora.getTime() + PLAZO_SISTEMA_MIN * 60_000).toISOString(),
+      orden: 5, limite_at: null,
     }))
     if (filas.length) {
       const { data } = await admin.from('turno_tareas').upsert(filas, { onConflict: 'clave', ignoreDuplicates: true }).select('*')
@@ -337,7 +362,7 @@ export async function cargarExternas(admin: SupabaseClient, items: unknown[], ah
       fecha, turno: 'dia', origen: 'externa', tipo: 'control', ref: clave, clave: `ext:${clave}`, momento: 'turno',
       titulo, detalle: limpio(v.detalle, 800) || null, enlace_url: enlace.startsWith('/') ? enlace : null,
       pide, pide_etiqueta: pide === 'nota' ? 'Qué se hizo' : null, orden: 6,
-      limite_at: new Date(ahora.getTime() + PLAZO_SISTEMA_MIN * 60_000).toISOString(),
+      limite_at: null,
     }
   }).filter(Boolean) as Record<string, unknown>[]
   if (!filas.length) return 0
@@ -381,16 +406,25 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
   }
 
   // Antes del arranque la lista se arma y se ve, pero no se avisa nada a nadie.
-  if (!enMarcha(ajustes, fecha)) return cont
+  if (!enMarcha(ajustes, fecha)) {
+    cont.nuevas = 0
+    return cont
+  }
   const arranque = ajustes.inicio ? instanteDe(ajustes.inicio, '00:00').getTime() : 0
 
   let encargados: string[] | null = null
   const getEncargados = async () => (encargados ??= await encargadosDeTurno(admin, fecha))
 
+  // Solo se avisa lo nuevo que entra en las 5 que ve el encargado; el resto espera su turno.
   if (nuevas.length) {
-    const b = new Buzon()
-    b.agregar(await getEncargados(), nuevas.map((n) => n.titulo).join(' · '))
-    await b.mandar(() => (nuevas.length === 1 ? '📋 Nueva para resolver' : `📋 ${nuevas.length} nuevas para resolver`), '/turno')
+    const { data: fila } = await admin.from('turno_tareas').select('*').in('estado', ABIERTAS).in('origen', ['sistema', 'externa']).limit(500)
+    const vis = visiblesParaEncargado((fila ?? []) as TareaTurno[])
+    const aVista = nuevas.filter((n) => vis.has(n.id))
+    if (aVista.length) {
+      const b = new Buzon()
+      b.agregar(await getEncargados(), aVista.map((n) => n.titulo).join(' · '))
+      await b.mandar(() => (aVista.length === 1 ? '📋 Nueva para resolver' : `📋 ${aVista.length} nuevas para resolver`), '/turno')
+    }
   }
 
   const { data } = await admin.from('turno_tareas').select('*').in('estado', ABIERTAS).not('limite_at', 'is', null).lte('limite_at', ahora.toISOString()).limit(300)
@@ -401,8 +435,9 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
   }
   const aviso = new Buzon()
   const escala = new Buzon()
-  let control: string[] | null = null
   for (const t of vencidas) {
+    // Lo del sistema no corre contra reloj: va de a 5 y lo que quede abierto sale en el resumen.
+    if (enFila(t)) continue
     const limite = Date.parse(t.limite_at!)
     // Creada después de su plazo (lista cambiada a mitad del día): no se avisa un atraso que nadie pudo cumplir.
     if (Date.parse(t.created_at) >= limite) continue
@@ -413,8 +448,8 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
       cont.avisos++
     }
     if (!t.escalado_at && ahora.getTime() >= limite + ESCALA_MIN * 60_000 && await reservar(t, 'escalado_at')) {
-      control ??= (await leerAcceso(admin)).editores
-      escala.agregar([...(await getEncargados()), ...control], t.titulo)
+      // Al momento, solo al encargado; Joaquín lo ve en el resumen de la noche.
+      escala.agregar(await getEncargados(), t.titulo)
       cont.escaladas++
     }
   }
@@ -470,6 +505,8 @@ export async function textoResumen(admin: SupabaseClient, fecha: string): Promis
   const resueltas = todas.filter((t) => t.origen !== 'fija' && (t.estado === 'hecha' || t.estado === 'resuelta') && (t.hecho_at ?? '').slice(0, 10) >= fecha)
 
   if (sinHacer.length) lineas.push('', `*Sin hacer (${sinHacer.length})*`, ...sinHacer.map((t) => `- ${t.titulo} (${NOMBRE_TURNO[t.turno].replace('Turno ', '')}, ${quien(t)})`))
+  const tarde = fijas.filter((t) => t.escalado_at && t.estado === 'hecha')
+  if (tarde.length) lineas.push('', `*Hechas con más de una hora de atraso (${tarde.length})*`, ...tarde.map((t) => `- ${t.titulo} (${quien(t)})`))
   if (noSePudo.length) lineas.push('', `*No se pudo (${noSePudo.length})*`, ...noSePudo.map((t) => `- ${t.titulo}: ${t.nota ?? 'sin motivo'} (${quien(t)})`))
   if (explicadas.length) lineas.push('', '*Explicaciones y propuestas*', ...explicadas.map((t) => `- ${t.titulo}: ${t.nota} (${quien(t)})`))
   lineas.push('', `Para resolver: ${resueltas.length} resueltas hoy, ${abiertas.length} siguen abiertas.`)
@@ -492,7 +529,7 @@ export async function pendientesDeCierre(admin: SupabaseClient, userId: string, 
     // Se enciende desde la app_settings «turno_checklist» → { bloquear_salida: true }.
     const ajustes = await leerAjustes(admin)
     const fecha = fechaOperativa(ahora)
-    if (!ajustes.bloquear_salida || !enMarcha(ajustes, fecha)) return []
+    if (!bloqueaSalida(ajustes, fecha)) return []
     const { turnosDelDia, ROLES_ENCARGADO_TURNO } = await import('@/lib/turnos/rol-del-turno')
     const suyo = (await turnosDelDia(admin, fecha))
       .filter((t) => t.user_id === userId && (ROLES_ENCARGADO_TURNO as readonly string[]).includes(t.rol))

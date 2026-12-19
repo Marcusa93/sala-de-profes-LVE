@@ -35,6 +35,7 @@ type Datos = {
   vistaPrevia: 'encargado' | 'persona' | null
   puedeVerComo: boolean
   inicio: string | null
+  enEspera: number
 }
 
 const fetcher = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error('No pudimos cargar el checklist'))))
@@ -191,6 +192,11 @@ function Checklist() {
       {(abiertasResolver.length > 0 || yo.puedeAsignar) && (
         <Seccion titulo="Para resolver" ayuda="Lo que encontró el sistema o pidieron Joaquín y los socios. Se resuelve acá, sin esperar a que pregunten." cantidad={abiertasResolver.length} destacado>
           {resolver.length === 0 ? <Vacio texto="Nada para resolver. Bien." /> : resolver.map((t) => <Fila key={t.id} t={t} d={data} onCambio={() => mutate()} />)}
+          {data.enEspera > 0 && (
+            <p className="px-1 pt-1 text-[12px] text-[#8a8178]">
+              {data.enEspera === 1 ? 'Hay 1 más en espera' : `Hay ${data.enEspera} más en espera`}: aparecen a medida que resolvés estas.
+            </p>
+          )}
           {yo.puedeAsignar && esHoy && !data.vistaPrevia && <NuevaTarea personal={data.personal} onCambio={() => mutate()} />}
         </Seccion>
       )}

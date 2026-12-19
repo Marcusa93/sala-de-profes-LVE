@@ -8,7 +8,7 @@ import { personalDeTurno } from '@/lib/protocolos/protocolos'
 import { leerAcceso } from '@/lib/operaciones/acceso'
 import { sendPushToUser } from '@/lib/push/send'
 import { logAudit } from '@/lib/audit'
-import { ABIERTAS, asegurarFijas, leerAjustes, turnoDeAhora, type Definicion, type TareaTurno } from '@/lib/turno/checklist'
+import { ABIERTAS, asegurarFijas, enFila, leerAjustes, turnoDeAhora, visiblesParaEncargado, type Definicion, type TareaTurno } from '@/lib/turno/checklist'
 
 // ---------------------------------------------------------------------------
 // /api/turno — Checklist del turno
@@ -66,7 +66,16 @@ export async function GET(request: Request) {
     if (!p.puedeAsignar) q = q.eq('asignado_a', yoId)
     const { data, error } = await q
     if (error) return NextResponse.json({ disponible: false })
-    const tareas = (data ?? []) as TareaTurno[]
+    let tareas = (data ?? []) as TareaTurno[]
+    // El encargado ve de a 5 lo que encontró el sistema; Joaquín y los socios ven todo.
+    let enEspera = 0
+    if (p.puedeAsignar && !p.puedeControlar) {
+      const abierta = (t: TareaTurno) => enFila(t) && ABIERTAS.includes(t.estado)
+      const vis = visiblesParaEncargado(tareas.filter(abierta))
+      const antes = tareas.length
+      tareas = tareas.filter((t) => !abierta(t) || vis.has(t.id))
+      enEspera = antes - tareas.length
+    }
 
     const [personal, venc, lista, semana] = await Promise.all([
       real.puedeAsignar ? personalDeTurno(admin, hoy) : Promise.resolve([]),
@@ -100,6 +109,7 @@ export async function GET(request: Request) {
       vistaPrevia,
       puedeVerComo: real.puedeControlar,
       inicio: (await leerAjustes(admin)).inicio,
+      enEspera,
       tareas,
       nombres,
       personal: (p.puedeAsignar || real.puedeControlar ? personal : []).map((x) => ({ id: x.id, nombre: x.nombre, role: x.role, presente: x.presente })),
