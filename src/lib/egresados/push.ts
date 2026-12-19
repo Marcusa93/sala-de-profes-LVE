@@ -168,7 +168,35 @@ async function mailDeAviso(egresadoId: string, a: Aviso, url: string, admin: Tie
   }
   const { mandarNovedad } = await import('./emails')
   const { enlaceBaja } = await import('./mensajes')
-  return mandarNovedad({ email: p.email, nombre: p.nombre, titulo: a.titulo, cuerpo: a.cuerpo, boton: a.boton, url, baja: enlaceBaja(egresadoId) })
+  const invitacion = await invitacionAvisos(egresadoId, admin)
+  return mandarNovedad({ email: p.email, nombre: p.nombre, titulo: a.titulo, cuerpo: a.cuerpo, boton: a.boton, url, baja: enlaceBaja(egresadoId), invitacion })
+}
+
+/**
+ * Si no tiene ningún celular con los avisos activados, el mail lo invita a activarlos.
+ * Al socio del Club que todavía no ganó el premio por activarlos, se le cuenta cuántas estrellitas son.
+ * Ante cualquier error, el mail sale igual sin la invitación.
+ */
+async function invitacionAvisos(egresadoId: string, admin: TiendaDb): Promise<{ premio: number } | null> {
+  try {
+    const { count } = await admin.from('egresados_push').select('id', { count: 'exact', head: true }).eq('egresado_id', egresadoId)
+    if ((count ?? 0) > 0) return null
+    const [{ data: e }, { leerConfigEstrellitas }] = await Promise.all([
+      admin.from('egresados').select('tipo').eq('id', egresadoId).maybeSingle(),
+      import('./estrellitas'),
+    ])
+    if ((e as { tipo?: string } | null)?.tipo !== 'egresado') return { premio: 0 }
+    const cfg = await leerConfigEstrellitas(admin)
+    if (!cfg || cfg.premio_avisos <= 0) return { premio: 0 }
+    const { count: ganado } = await admin
+      .from('club_estrellitas')
+      .select('id', { count: 'exact', head: true })
+      .eq('egresado_id', egresadoId)
+      .like('detalle', '%[avisos:1]%')
+    return { premio: ganado ? 0 : cfg.premio_avisos }
+  } catch {
+    return null
+  }
 }
 
 /** Para todos los que no están de baja (reglamento nuevo, novedades). */

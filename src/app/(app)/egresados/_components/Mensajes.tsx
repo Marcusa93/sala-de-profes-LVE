@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { motion } from '@/components/ui/motion'
-import { Bell, CalendarClock, CheckCheck, ChevronDown, Eye, Mail, MailX, Search, Send, Smartphone, Sparkles, UserCheck, Users, X } from 'lucide-react'
+import { Bell, CalendarClock, CheckCheck, ChevronDown, Eye, Mail, MailX, Search, Send, Smartphone, Sparkles, Store, UserCheck, Users, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { apiFetcher } from '@/lib/swr/fetchers'
 import { errorToast, successToast } from '@/lib/toast-helpers'
@@ -16,7 +16,7 @@ import { usePregunta } from './Pregunta'
 // ---------------------------------------------------------------------------
 // Mensajes: el canal directo con los socios. Se escribe, se elige a quiénes y
 // por dónde, se prueba por mail y se manda ahora o se programa. Abajo, cómo le
-// fue a cada uno (a cuántos llegó y cuántos lo abrieron).
+// fue a cada uno (a cuántos llegó, cuántos lo abrieron y cuántos vinieron al café después).
 // ---------------------------------------------------------------------------
 
 type TipoSeg = Segmento['tipo']
@@ -455,6 +455,17 @@ function Historial({ mensajes, planes, preguntar, onCambio }: { mensajes: Mensaj
                     <Mini icono={m.abiertos ? CheckCheck : Eye} valor={`${pct}%`} texto="lo abrieron" destacado={pct >= 30} />
                   </div>
                 )}
+                {m.estado === 'enviado' && llegaron > 0 && (
+                  <p className={cn('mt-1.5 flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-[11px]', m.volvieron ? 'bg-[#e8f5f1] text-[#00513f]' : 'bg-white text-[#7d6c64] ring-1 ring-[#f0ebe4]')}>
+                    <Store className="mt-px size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {m.volvieron
+                        ? <><strong>{m.volvieron} de {llegaron}</strong> vinieron al café en los 7 días siguientes{m.gasto > 0 ? <> y gastaron <strong>{pesos(m.gasto)}</strong></> : null}.</>
+                        : m.midiendo ? 'Todavía nadie vino al café desde el envío.' : 'Nadie vino al café en los 7 días siguientes.'}
+                      {m.midiendo ? ' Se sigue midiendo hasta cumplir 7 días.' : ''}
+                    </span>
+                  </p>
+                )}
                 {m.estado === 'programado' && (
                   <button type="button" onClick={() => void cancelar(m)} className="mt-2 flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#c2413d] ring-1 ring-[#f3d0cf]">
                     <X className="size-3.5" aria-hidden /> Cancelar
@@ -478,6 +489,8 @@ function Mini({ icono: I, valor, texto, destacado }: { icono: typeof Users; valo
     </div>
   )
 }
+
+const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-AR')}`
 
 const NOMBRE_PLAN: Record<string, string> = { gratis: 'Recreo', premium: 'Cuadro de Honor', gold: 'Medalla de Oro' }
 

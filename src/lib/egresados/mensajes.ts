@@ -49,7 +49,16 @@ export type MensajeFila = {
   creado_por: string | null
   created_at: string
   abiertos: number
+  /** Socios que recibieron el mensaje y vinieron (compra o canje) en los 7 días siguientes. */
+  volvieron: number
+  /** Lo que gastaron esos socios en esos 7 días (compras registradas en el Club). */
+  gasto: number
+  /** Todavía no pasaron los 7 días: el número puede crecer. */
+  midiendo: boolean
 }
+
+/** Días que se miran después de un envío para contar quiénes volvieron. */
+export const DIAS_EFECTO = 7
 
 export type Alcance = { total: number; con_avisos: number; con_mail: number }
 export type SocioLista = { id: string; nombre: string; tipo: string; plan: string | null; avisos: boolean; mail: boolean }
@@ -294,7 +303,10 @@ export async function contar(s: Segmento, canal: Canal, admin: TiendaDb = db()):
 
 // --- Mensajes ---------------------------------------------------------------------------
 
-function aFila(r: Record<string, unknown>, abiertos = 0): MensajeFila {
+type Efecto = { volvieron: number; gasto: number }
+
+function aFila(r: Record<string, unknown>, abiertos = 0, efecto: Efecto = { volvieron: 0, gasto: 0 }): MensajeFila {
+  const enviado = (r.enviado_at as string | null) ?? null
   return {
     id: r.id as string,
     titulo: String(r.titulo ?? ''),
@@ -312,7 +324,61 @@ function aFila(r: Record<string, unknown>, abiertos = 0): MensajeFila {
     creado_por: (r.creado_por as string | null) ?? null,
     created_at: String(r.created_at ?? ''),
     abiertos,
+    volvieron: efecto.volvieron,
+    gasto: efecto.gasto,
+    midiendo: !!enviado && Date.now() - Date.parse(enviado) < DIAS_EFECTO * 86400_000,
   }
+}
+
+/**
+ * Qué pasó después de cada envío: cuántos de los que lo recibieron vinieron (compra o canje)
+ * en los 7 días siguientes y cuánto gastaron. Si alguien vino dos veces, cuenta una persona;
+ * el gasto suma todas sus compras de esos días.
+ */
+async function efectoDeMensajes(filas: { id: string; enviado_at: string }[], admin: TiendaDb): Promise<Map<string, Efecto>> {
+  const out = new Map<string, Efecto>()
+  if (!filas.length) return out
+  const ids = filas.map((f) => f.id)
+  const recibos = await todasLasFilas<{ mensaje_id: string; egresado_id: string }>((d, h) =>
+    admin.from('club_bandeja').select('mensaje_id, egresado_id').in('mensaje_id', ids).order('id').range(d, h),
+  )
+  const personas = [...new Set(recibos.map((r) => r.egresado_id))]
+  if (!personas.length) return out
+  const desde = filas.reduce((m, f) => (f.enviado_at < m ? f.enviado_at : m), filas[0].enviado_at)
+  const visitas: { egresado_id: string; created_at: string; monto: number }[] = []
+  for (let i = 0; i < personas.length; i += 200) {
+    const tanda = personas.slice(i, i + 200)
+    const [compras, canjes] = await Promise.all([
+      todasLasFilas<{ egresado_id: string; created_at: string; monto: number | null }>((d, h) =>
+        admin.from('club_estrellitas').select('egresado_id, created_at, monto').eq('tipo', 'compra').eq('anulado', false).in('egresado_id', tanda).gte('created_at', desde).order('id').range(d, h),
+      ),
+      todasLasFilas<{ egresado_id: string; created_at: string }>((d, h) =>
+        admin.from('egresados_canjes').select('egresado_id, created_at').eq('anulado', false).in('egresado_id', tanda).gte('created_at', desde).order('id').range(d, h),
+      ),
+    ])
+    for (const c of compras) visitas.push({ egresado_id: c.egresado_id, created_at: c.created_at, monto: Number(c.monto ?? 0) })
+    for (const c of canjes) visitas.push({ egresado_id: c.egresado_id, created_at: c.created_at, monto: 0 })
+  }
+  const porPersona = new Map<string, typeof visitas>()
+  for (const v of visitas) porPersona.set(v.egresado_id, [...(porPersona.get(v.egresado_id) ?? []), v])
+  const recibieron = new Map<string, string[]>()
+  for (const r of recibos) recibieron.set(r.mensaje_id, [...(recibieron.get(r.mensaje_id) ?? []), r.egresado_id])
+  for (const f of filas) {
+    const ini = Date.parse(f.enviado_at)
+    const fin = ini + DIAS_EFECTO * 86400_000
+    let volvieron = 0
+    let gasto = 0
+    for (const p of recibieron.get(f.id) ?? []) {
+      const suyas = (porPersona.get(p) ?? []).filter((v) => {
+        const t = Date.parse(v.created_at)
+        return t >= ini && t < fin
+      })
+      if (suyas.length) volvieron++
+      gasto += suyas.reduce((s, v) => s + v.monto, 0)
+    }
+    out.set(f.id, { volvieron, gasto: Math.round(gasto) })
+  }
+  return out
 }
 
 function leerUrl(v: unknown): string | null {
@@ -500,8 +566,16 @@ export async function panelMensajes(admin: TiendaDb = db()): Promise<PanelMensaj
     const { data } = await admin.from('club_bandeja').select('mensaje_id').in('mensaje_id', ids).not('leido_at', 'is', null)
     for (const r of (data ?? []) as { mensaje_id: string }[]) abiertos.set(r.mensaje_id, (abiertos.get(r.mensaje_id) ?? 0) + 1)
   }
+  // Si la medición falla, el panel sigue andando (sin ese dato).
+  const efecto = await efectoDeMensajes(
+    filas.filter((r) => r.estado === 'enviado' && typeof r.enviado_at === 'string').map((r) => ({ id: r.id as string, enviado_at: r.enviado_at as string })),
+    admin,
+  ).catch((e) => {
+    console.error('[club/mensajes] efecto', e instanceof Error ? e.message : e)
+    return new Map<string, Efecto>()
+  })
   return {
-    mensajes: filas.map((r) => aFila(r, abiertos.get(r.id as string) ?? 0)),
+    mensajes: filas.map((r) => aFila(r, abiertos.get(r.id as string) ?? 0, efecto.get(r.id as string))),
     alcance: {
       activos: todas.length,
       total: todas.length,

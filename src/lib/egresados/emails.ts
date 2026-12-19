@@ -191,18 +191,35 @@ export function mandarCobroFallido(p: { email: string; nombre: string; plan: str
  * Novedades del Club (mensajes del equipo y avisos automáticos por mail).
  * Siempre con enlace de baja y cabecera List-Unsubscribe (un toque en Gmail).
  */
-export function mandarNovedad(p: { email: string; nombre: string; titulo: string; cuerpo: string; boton?: string | null; url: string; baja: string }) {
+export function mandarNovedad(p: {
+  email: string
+  nombre: string
+  titulo: string
+  cuerpo: string
+  boton?: string | null
+  url: string
+  baja: string
+  /** No tiene los avisos del celular activados: se lo invita (con premio si todavía no lo ganó). */
+  invitacion?: { premio: number } | null
+}) {
   const nombre = esc(p.nombre.split(' ')[0] ?? p.nombre)
   const parrafos = esc(p.cuerpo)
     .split(/\n{2,}/)
     .map((t) => `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">${t.replace(/\n/g, '<br>')}</p>`)
     .join('')
+  const invitacion = p.invitacion
+    ? `<div style="margin:16px 0 4px;padding:14px 16px;border-radius:14px;background:#fff4cc;color:#2b211c">
+        <p style="margin:0 0 6px;font-size:15px;font-weight:bold">${p.invitacion.premio > 0 ? `Activá los avisos y te regalamos ${p.invitacion.premio} estrellitas` : 'Enterate al instante desde tu celular'}</p>
+        <p style="margin:0 0 8px;font-size:14px;line-height:1.5">Te avisamos cuando sumás estrellitas, cuando te alcanza para un premio y antes de que se te venzan, sin depender del mail. Se activa en un toque desde tu libreta.</p>
+        <a href="${esc(`${URL_LIBRETA}#avisos`)}" style="font-size:14px;font-weight:bold;color:#b3261e">Activar los avisos en mi libreta</a>
+      </div>`
+    : ''
   return enviar(
     p.email,
     p.titulo,
     plantilla(
       esc(p.titulo),
-      `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">Hola ${nombre},</p>${parrafos}`,
+      `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">Hola ${nombre},</p>${parrafos}${invitacion}`,
       `Te escribimos porque sos parte del Club LVE. <a href="${esc(p.baja)}" style="color:#5a5047">No quiero recibir más novedades por mail</a>.`,
       { texto: esc(p.boton || 'Abrir mi libreta'), url: p.url },
     ),
