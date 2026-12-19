@@ -159,9 +159,10 @@ Si no hay problemas, decilo brevemente y mencioná lo positivo.`
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-sonnet-4',
-        temperature: 0.3,
-        max_tokens: 300,
+        model: 'anthropic/claude-sonnet-5.5',
+        // Sonnet 5.5 razona siempre: el margen evita que corte la respuesta.
+        max_tokens: 4000,
+        reasoning: { effort: 'low' },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: `Datos operativos de hoy:\n\n${contextLines.join('\n')}` },
@@ -173,7 +174,7 @@ Si no hay problemas, decilo brevemente y mencioná lo positivo.`
     const json = await res.json()
     const text = json.choices?.[0]?.message?.content?.trim()
     if (!text) throw new Error('Empty response')
-    return { text, model: json.model ?? 'anthropic/claude-sonnet-4' }
+    return { text, model: json.model ?? 'anthropic/claude-sonnet-5.5' }
   } catch {
     return { text: buildFallbackBriefing(data), model: null }
   }

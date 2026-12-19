@@ -303,9 +303,10 @@ Respondé SOLO el JSON, sin explicación, sin markdown. Si la pregunta no encaja
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'anthropic/claude-sonnet-4',
-        temperature: 0,
-        max_tokens: 200,
+        model: 'anthropic/claude-sonnet-5.5',
+        // Sonnet 5.5 razona siempre: el margen evita que corte la respuesta.
+        max_tokens: 4000,
+        reasoning: { effort: 'low' },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: question.slice(0, 300) },

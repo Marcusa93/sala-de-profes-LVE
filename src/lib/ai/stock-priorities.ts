@@ -166,9 +166,10 @@ export async function explainPrioritiesWithAI(priorities: StockPriority[]): Prom
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-sonnet-4',
-        temperature: 0.2,
-        max_tokens: 250,
+        model: 'anthropic/claude-sonnet-5.5',
+        // Sonnet 5.5 razona siempre: el margen evita que corte la respuesta.
+        max_tokens: 4000,
+        reasoning: { effort: 'low' },
         messages: [
           {
             role: 'system',
