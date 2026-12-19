@@ -8,7 +8,7 @@ import { personalDeTurno } from '@/lib/protocolos/protocolos'
 import { leerAcceso } from '@/lib/operaciones/acceso'
 import { sendPushToUser } from '@/lib/push/send'
 import { logAudit } from '@/lib/audit'
-import { ABIERTAS, asegurarFijas, turnoDeAhora, type Definicion, type TareaTurno } from '@/lib/turno/checklist'
+import { ABIERTAS, asegurarFijas, leerAjustes, turnoDeAhora, type Definicion, type TareaTurno } from '@/lib/turno/checklist'
 
 // ---------------------------------------------------------------------------
 // /api/turno — Checklist del turno
@@ -99,6 +99,7 @@ export async function GET(request: Request) {
       yo: { id: yoId, ...p },
       vistaPrevia,
       puedeVerComo: real.puedeControlar,
+      inicio: (await leerAjustes(admin)).inicio,
       tareas,
       nombres,
       personal: (p.puedeAsignar || real.puedeControlar ? personal : []).map((x) => ({ id: x.id, nombre: x.nombre, role: x.role, presente: x.presente })),

@@ -48,6 +48,20 @@ export const ESCALA_MIN = 60
 /** Plazo de lo que genera la app: tiempo para resolverlo antes del aviso. */
 const PLAZO_SISTEMA_MIN = 180
 
+// --- Ajustes (app_settings «turno_checklist») ----------------------------------
+
+export type Ajustes = { inicio: string | null; bloquear_salida: boolean }
+
+/** inicio (AAAA-MM-DD): antes de esa fecha la lista se arma y se ve, pero no se manda ningún aviso. */
+export async function leerAjustes(admin: SupabaseClient): Promise<Ajustes> {
+  const { data } = await admin.from('app_settings').select('value').eq('key', 'turno_checklist').maybeSingle()
+  const v = ((data as { value?: Record<string, unknown> } | null)?.value ?? {}) as Record<string, unknown>
+  const inicio = typeof v.inicio === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.inicio) ? v.inicio : null
+  return { inicio, bloquear_salida: v.bloquear_salida === true }
+}
+
+export const enMarcha = (a: Ajustes, fecha: string) => !a.inicio || fecha >= a.inicio
+
 /** Plazo por defecto de cada momento del turno (si la tarea no tiene hora). */
 const LIMITE: Record<Turno, Record<Momento, string>> = {
   manana: { apertura: '09:00', turno: '15:00', cierre: '15:45' },
@@ -357,6 +371,7 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
   if (sinTabla) return cont
 
   // Lo que detecta la app: cada 15 minutos (las consultas no son livianas).
+  const ajustes = await leerAjustes(admin)
   let nuevas: TareaTurno[] = []
   if (ahora.getUTCMinutes() % 15 < 5) {
     const r = await detectar(admin, ahora)
@@ -364,6 +379,10 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
     cont.nuevas = nuevas.length
     cont.resueltas = r.resueltas
   }
+
+  // Antes del arranque la lista se arma y se ve, pero no se avisa nada a nadie.
+  if (!enMarcha(ajustes, fecha)) return cont
+  const arranque = ajustes.inicio ? instanteDe(ajustes.inicio, '00:00').getTime() : 0
 
   let encargados: string[] | null = null
   const getEncargados = async () => (encargados ??= await encargadosDeTurno(admin, fecha))
@@ -387,6 +406,8 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
     const limite = Date.parse(t.limite_at!)
     // Creada después de su plazo (lista cambiada a mitad del día): no se avisa un atraso que nadie pudo cumplir.
     if (Date.parse(t.created_at) >= limite) continue
+    // Atrasos de antes del arranque: no se avisan.
+    if (limite < arranque) continue
     if (!t.aviso_at && await reservar(t, 'aviso_at')) {
       aviso.agregar(t.asignado_a ? [t.asignado_a] : await getEncargados(), t.titulo)
       cont.avisos++
@@ -469,9 +490,9 @@ export async function textoResumen(admin: SupabaseClient, fecha: string): Promis
 export async function pendientesDeCierre(admin: SupabaseClient, userId: string, ahora = new Date()): Promise<string[]> {
   try {
     // Se enciende desde la app_settings «turno_checklist» → { bloquear_salida: true }.
-    const { data: ajuste } = await admin.from('app_settings').select('value').eq('key', 'turno_checklist').maybeSingle()
-    if ((ajuste as { value?: { bloquear_salida?: boolean } } | null)?.value?.bloquear_salida !== true) return []
+    const ajustes = await leerAjustes(admin)
     const fecha = fechaOperativa(ahora)
+    if (!ajustes.bloquear_salida || !enMarcha(ajustes, fecha)) return []
     const { turnosDelDia, ROLES_ENCARGADO_TURNO } = await import('@/lib/turnos/rol-del-turno')
     const suyo = (await turnosDelDia(admin, fecha))
       .filter((t) => t.user_id === userId && (ROLES_ENCARGADO_TURNO as readonly string[]).includes(t.rol))

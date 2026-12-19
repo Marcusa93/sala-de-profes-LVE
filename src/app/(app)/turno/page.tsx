@@ -34,6 +34,7 @@ type Datos = {
   semana: { fecha: string; total: number; hechas: number }[]
   vistaPrevia: 'encargado' | 'persona' | null
   puedeVerComo: boolean
+  inicio: string | null
 }
 
 const fetcher = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error('No pudimos cargar el checklist'))))
@@ -147,6 +148,13 @@ function Checklist() {
                 : `Así lo ve ${data.personal.find((p) => p.id === como)?.nombre ?? 'esa persona'}: solo lo que tiene asignado. Es solo para mirar.`}
             </p>
           )}
+        </div>
+      )}
+
+      {data.inicio && data.hoy < data.inicio && (
+        <div className="flex items-start gap-2 rounded-2xl bg-[#fff8e6] p-3 text-sm text-[#7a5a12] ring-1 ring-[#f1e2b8]">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <p>El checklist arranca el {data.inicio.slice(8, 10)}/{data.inicio.slice(5, 7)}. Hasta entonces se puede mirar y probar, pero no se manda ningún aviso.</p>
         </div>
       )}
 
