@@ -29,7 +29,13 @@ function leer(request: Request) {
   const u = new URL(request.url)
   const e = u.searchParams.get('e') ?? ''
   const t = u.searchParams.get('t') ?? ''
-  return { e, t, volver: u.searchParams.get('volver') === '1', ok: firmaValida(e, t) }
+  let ok = false
+  try {
+    ok = firmaValida(e, t)
+  } catch (err) {
+    console.error('[baja] firma:', err instanceof Error ? err.message : err)
+  }
+  return { e, t, volver: u.searchParams.get('volver') === '1', ok }
 }
 
 export async function GET(request: Request) {
@@ -44,7 +50,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const p = leer(request)
   if (!p.ok) return pagina('Enlace no válido', 'Este enlace no funciona. Podés cambiar tus preferencias de mail desde tu libreta, en Mensajes.')
-  await cambiarMails(p.e, p.volver)
+  try {
+    await cambiarMails(p.e, p.volver)
+  } catch (err) {
+    console.error('[baja]', err instanceof Error ? err.message : err)
+    return pagina('No pudimos guardarlo', 'Tuvimos un problema. Probá de nuevo en un rato o cambialo desde tu libreta, en Mensajes.')
+  }
   const volver = `?e=${p.e}&t=${encodeURIComponent(p.t)}&volver=1`
   return p.volver
     ? pagina('¡Listo!', 'Vas a volver a recibir las novedades del Club por mail.')

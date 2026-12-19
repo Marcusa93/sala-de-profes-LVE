@@ -661,3 +661,19 @@ export async function cargarLinkContenido(e: Fila, id: string, link: string) {
 export function hashReglamento(titulo: string, texto: string): string {
   return sha256(`${titulo.trim()}\n\n${texto.trim()}`)
 }
+
+/**
+ * Todas las filas de una consulta, de a 1000 (Supabase corta en 1000 aunque se pida más).
+ * `armar(desde, hasta)` tiene que devolver la consulta ya ordenada, con `.range(desde, hasta)`.
+ */
+export async function todasLasFilas<T>(armar: (desde: number, hasta: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>, tope = 50_000): Promise<T[]> {
+  const out: T[] = []
+  for (let desde = 0; desde < tope; desde += 1000) {
+    const { data, error } = await armar(desde, desde + 999)
+    if (error) throw error
+    const filas = (data ?? []) as T[]
+    out.push(...filas)
+    if (filas.length < 1000) break
+  }
+  return out
+}

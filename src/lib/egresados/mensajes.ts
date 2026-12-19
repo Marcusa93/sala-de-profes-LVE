@@ -1,5 +1,5 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import { db, ErrorEgresados, hoyAr } from './nucleo'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { db, ErrorEgresados, hoyAr, todasLasFilas } from './nucleo'
 import { avisarDetalle } from './push'
 import { leerKiosco } from './estrellitas'
 import { SITIO_WEB } from '@/lib/tienda/web'
@@ -65,7 +65,10 @@ export type PanelMensajes = {
 // --- Baja de mails ---------------------------------------------------------------------
 
 function secreto(): string {
-  return process.env.EGRESADOS_API_SECRET || process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'lve'
+  // Un solo secreto, sin alternativas: si cambiara, los enlaces de baja ya mandados dejarían de andar.
+  const s = process.env.EGRESADOS_API_SECRET
+  if (!s) throw new Error('Falta EGRESADOS_API_SECRET para firmar los enlaces de baja.')
+  return s
 }
 
 function firma(id: string): string {
@@ -158,13 +161,11 @@ function textoBase(s: SegmentoBase, planes: { id: string; nombre: string }[]): s
 
 const vigente = (p: Persona, hoy: string) => !!p.plan && p.plan !== 'gratis' && (!p.plan_hasta || p.plan_hasta >= hoy)
 
-async function personasActivas(admin: TiendaDb): Promise<Persona[]> {
-  let r = await admin.from('egresados').select('id, nombre, email, tipo, plan, plan_hasta, cumple, created_at, mail_baja').eq('estado', 'activo')
-  if (r.error && /mail_baja/.test(r.error.message)) {
-    r = (await admin.from('egresados').select('id, nombre, email, tipo, plan, plan_hasta, cumple, created_at').eq('estado', 'activo')) as typeof r
-  }
-  if (r.error) throw r.error
-  return ((r.data ?? []) as Record<string, unknown>[]).map((p) => ({
+export async function personasActivas(admin: TiendaDb): Promise<Persona[]> {
+  const filas = await todasLasFilas<Record<string, unknown>>((d, h) =>
+    admin.from('egresados').select('id, nombre, email, tipo, plan, plan_hasta, cumple, created_at, mail_baja').eq('estado', 'activo').order('id').range(d, h),
+  )
+  return filas.map((p) => ({
     id: p.id as string,
     nombre: String(p.nombre ?? ''),
     email: (p.email as string | null) ?? null,
@@ -177,14 +178,17 @@ async function personasActivas(admin: TiendaDb): Promise<Persona[]> {
   }))
 }
 
-/** Última visita de cada persona (canje o compra que sumó estrellitas). */
-async function ultimasVisitas(admin: TiendaDb): Promise<Map<string, string>> {
+type Visita = { egresado_id: string; created_at: string }
+
+/** Última visita de cada persona (canje o compra que sumó estrellitas), en los últimos `dias`. Sin cortes de 1000. */
+export async function ultimasVisitas(admin: TiendaDb, dias = 400): Promise<Map<string, string>> {
+  const desde = new Date(Date.now() - dias * 86400_000).toISOString()
   const [canjes, compras] = await Promise.all([
-    admin.from('egresados_canjes').select('egresado_id, created_at').eq('anulado', false).order('created_at', { ascending: false }).limit(5000),
-    admin.from('club_estrellitas').select('egresado_id, created_at').eq('tipo', 'compra').eq('anulado', false).order('created_at', { ascending: false }).limit(5000),
+    todasLasFilas<Visita>((d, h) => admin.from('egresados_canjes').select('egresado_id, created_at').eq('anulado', false).gte('created_at', desde).order('created_at', { ascending: false }).order('id').range(d, h)),
+    todasLasFilas<Visita>((d, h) => admin.from('club_estrellitas').select('egresado_id, created_at').eq('tipo', 'compra').eq('anulado', false).gte('created_at', desde).order('created_at', { ascending: false }).order('id').range(d, h)),
   ])
   const m = new Map<string, string>()
-  for (const v of [...((canjes.data ?? []) as { egresado_id: string; created_at: string }[]), ...((compras.data ?? []) as { egresado_id: string; created_at: string }[])]) {
+  for (const v of [...canjes, ...compras]) {
     const u = m.get(v.egresado_id)
     if (!u || v.created_at > u) m.set(v.egresado_id, v.created_at)
   }
@@ -192,9 +196,11 @@ async function ultimasVisitas(admin: TiendaDb): Promise<Map<string, string>> {
 }
 
 async function saldos(admin: TiendaDb, hoy: string): Promise<Map<string, { saldo: number; vence: { fecha: string; cantidad: number }[] }>> {
-  const { data } = await admin.from('club_estrellitas').select('egresado_id, restantes, vence_el').eq('anulado', false).gt('restantes', 0).gte('vence_el', hoy)
+  const data = await todasLasFilas<{ egresado_id: string; restantes: number; vence_el: string }>((d, h) =>
+    admin.from('club_estrellitas').select('egresado_id, restantes, vence_el').eq('anulado', false).gt('restantes', 0).gte('vence_el', hoy).order('id').range(d, h),
+  )
   const m = new Map<string, { saldo: number; vence: { fecha: string; cantidad: number }[] }>()
-  for (const r of (data ?? []) as { egresado_id: string; restantes: number; vence_el: string }[]) {
+  for (const r of data) {
     const x = m.get(r.egresado_id) ?? { saldo: 0, vence: [] }
     x.saldo += Number(r.restantes)
     x.vence.push({ fecha: r.vence_el, cantidad: Number(r.restantes) })
@@ -255,16 +261,15 @@ async function resolverBase(s: SegmentoBase, admin: TiendaDb): Promise<Persona[]
       })
     }
     case 'sin_avisos': {
-      const { data } = await admin.from('egresados_push').select('egresado_id')
-      const con = new Set(((data ?? []) as { egresado_id: string }[]).map((r) => r.egresado_id))
+      const con = await conAvisos(admin)
       return todas.filter((p) => !con.has(p.id))
     }
   }
 }
 
-async function conAvisos(admin: TiendaDb): Promise<Set<string>> {
-  const { data } = await admin.from('egresados_push').select('egresado_id')
-  return new Set(((data ?? []) as { egresado_id: string }[]).map((r) => r.egresado_id))
+export async function conAvisos(admin: TiendaDb): Promise<Set<string>> {
+  const data = await todasLasFilas<{ egresado_id: string }>((d, h) => admin.from('egresados_push').select('egresado_id').order('egresado_id').range(d, h))
+  return new Set(data.map((r) => r.egresado_id))
 }
 
 const aSocio = (p: Persona, push: Set<string>): SocioLista => ({ id: p.id, nombre: p.nombre, tipo: p.tipo, plan: p.plan, avisos: push.has(p.id), mail: !!p.email && !p.mail_baja })
@@ -327,42 +332,87 @@ export function leerBorrador(b: Record<string, unknown>) {
   return { titulo, cuerpo, canal, boton, url: leerUrl(b.url), segmento: leerSegmento(b.segmento) }
 }
 
-export async function crearMensaje(b: Record<string, unknown>, por: string, admin: TiendaDb = db()): Promise<MensajeFila> {
+/**
+ * Lo deja en cola y responde al toque; el envío corre aparte (nunca dentro del pedido, así un corte
+ * del navegador no lleva a mandarlo dos veces). `b.id` lo genera la pantalla al abrir el formulario:
+ * si el mismo pedido llega dos veces, se devuelve el mensaje que ya existe.
+ */
+export async function crearMensaje(b: Record<string, unknown>, por: string, admin: TiendaDb = db()): Promise<{ fila: MensajeFila; ahora: boolean; repetido: boolean }> {
   const m = leerBorrador(b)
+  const id = typeof b.id === 'string' && /^[0-9a-f-]{36}$/i.test(b.id) ? b.id : randomUUID()
   let cuando = new Date()
   if (b.programado_at) {
     const t = Date.parse(String(b.programado_at))
     if (!Number.isFinite(t)) throw new ErrorEgresados('Revisá la fecha y hora.')
+    if (t < Date.now() - 60_000) throw new ErrorEgresados('Esa fecha ya pasó. Elegí una más adelante o mandalo ahora.')
     if (t > Date.now() + 60 * 86400_000) throw new ErrorEgresados('Se puede programar hasta 60 días adelante.')
     if (t > Date.now() + 60_000) cuando = new Date(t)
   }
+  const ahora = cuando.getTime() <= Date.now() + 60_000
   const { data, error } = await admin
     .from('club_mensajes')
-    .insert({ ...m, estado: 'programado', programado_at: cuando.toISOString(), creado_por: por.slice(0, 120) })
+    .insert({ id, ...m, estado: 'programado', programado_at: cuando.toISOString(), creado_por: por.slice(0, 120) })
     .select('*')
     .single()
-  if (error) throw error
+  if (error) {
+    if (error.code === '23505') {
+      const { data: ya } = await admin.from('club_mensajes').select('*').eq('id', id).single()
+      if (ya) return { fila: aFila(ya as Record<string, unknown>), ahora, repetido: true }
+    }
+    throw error
+  }
   const fila = aFila(data as Record<string, unknown>)
-  if (cuando.getTime() <= Date.now()) return (await enviarMensaje(fila.id, admin)) ?? fila
-  return fila
+  if (ahora) {
+    // Arranca ya, en segundo plano; si algo lo corta, el pulso lo retoma (sin repetir a nadie).
+    void enviarMensaje(fila.id, admin).catch((e) => console.error('[mensajes] envío:', e instanceof Error ? e.message : e))
+  }
+  return { fila, ahora, repetido: false }
 }
 
-/** Lo manda (una sola vez: toma el mensaje pasándolo a "enviando"). */
-export async function enviarMensaje(id: string, admin: TiendaDb = db()): Promise<MensajeFila | null> {
-  const { data: tomado } = await admin.from('club_mensajes').update({ estado: 'enviando' }).eq('id', id).eq('estado', 'programado').select('*').maybeSingle()
+const TANDA = 4
+const TIEMPO_ENVIO_MS = 4 * 60_000
+
+/** Cuántos lo recibieron, contado de la bandeja (no se pisa si el envío se retoma en otro pulso). */
+async function estadisticas(id: string, admin: TiendaDb) {
+  const cuenta = async (f?: 'push' | 'mail') => {
+    let q = admin.from('club_bandeja').select('id', { count: 'exact', head: true }).eq('mensaje_id', id)
+    if (f) q = q.eq(f, true)
+    return (await q).count ?? 0
+  }
+  const [destinatarios, push_ok, mail_ok] = await Promise.all([cuenta(), cuenta('push'), cuenta('mail')])
+  return { destinatarios, push_ok, mail_ok }
+}
+
+/**
+ * Lo manda. Una sola corrida a la vez: toma el mensaje pasándolo a "enviando" (con la hora en que lo tomó).
+ * A nadie le llega dos veces: cada persona queda marcada en egresados_avisos (`msg:<id>`).
+ * Si se acaba el tiempo, lo devuelve a la cola y el próximo pulso sigue con los que faltan.
+ */
+export async function enviarMensaje(id: string, admin: TiendaDb = db(), hastaMs = Date.now() + TIEMPO_ENVIO_MS): Promise<MensajeFila | null> {
+  const { data: tomado } = await admin
+    .from('club_mensajes')
+    .update({ estado: 'enviando', tomado_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('estado', 'programado')
+    .select('*')
+    .maybeSingle()
   if (!tomado) return null
   const m = aFila(tomado as Record<string, unknown>)
+  const soltar = () => admin.from('club_mensajes').update({ estado: 'programado' }).eq('id', id).eq('estado', 'enviando')
   let lista: Persona[] = []
   try {
     lista = await resolverSegmento(m.segmento, admin)
+    // Los que ya lo recibieron en una corrida anterior no se vuelven a procesar.
+    const ya = new Set(
+      (await todasLasFilas<{ egresado_id: string }>((d, h) => admin.from('egresados_avisos').select('egresado_id').eq('clave', `msg:${m.id}`).order('egresado_id').range(d, h))).map((r) => r.egresado_id),
+    )
+    lista = lista.filter((p) => !ya.has(p.id))
   } catch (e) {
-    await admin.from('club_mensajes').update({ estado: 'programado' }).eq('id', id)
+    await soltar()
     throw e
   }
-  let push = 0
-  let mail = 0
-  for (const p of lista) {
-    const r = await avisarDetalle(p.id, {
+  const uno = async (p: Persona) => {
+    await avisarDetalle(p.id, {
       titulo: m.titulo,
       cuerpo: m.cuerpo,
       url: m.url ?? undefined,
@@ -371,33 +421,40 @@ export async function enviarMensaje(id: string, admin: TiendaDb = db()): Promise
       mensajeId: m.id,
       push: m.canal !== 'mail',
       mail: m.canal === 'push' ? 'si_no_push' : 'siempre',
-    }, admin)
-    if (r.push) push++
-    if (r.mail) mail++
+    }, admin).catch((e) => console.error('[mensajes] a', p.id, e instanceof Error ? e.message : e))
+  }
+  for (let i = 0; i < lista.length; i += TANDA) {
+    if (Date.now() > hastaMs) {
+      await admin.from('club_mensajes').update({ estado: 'programado', ...(await estadisticas(id, admin)) }).eq('id', id).eq('estado', 'enviando')
+      return null
+    }
+    await Promise.all(lista.slice(i, i + TANDA).map(uno))
   }
   const { data } = await admin
     .from('club_mensajes')
-    .update({ estado: 'enviado', enviado_at: new Date().toISOString(), destinatarios: lista.length, push_ok: push, mail_ok: mail })
+    .update({ estado: 'enviado', enviado_at: new Date().toISOString(), ...(await estadisticas(id, admin)) })
     .eq('id', id)
+    .eq('estado', 'enviando')
     .select('*')
-    .single()
+    .maybeSingle()
   return aFila((data ?? tomado) as Record<string, unknown>)
 }
 
-/** Los programados que ya tocan (lo llama el pulso). */
-export async function procesarMensajes(admin: TiendaDb = db()): Promise<number> {
+/** Los programados que ya tocan (lo llama el pulso, con tiempo tope para no frenar lo demás). */
+export async function procesarMensajes(admin: TiendaDb = db(), hastaMs = Date.now() + 60_000): Promise<number> {
+  // Un envío colgado (se reinició el servidor): vuelve a la cola 15 minutos después de tomado.
+  await admin.from('club_mensajes').update({ estado: 'programado' }).eq('estado', 'enviando').lt('tomado_at', new Date(Date.now() - 15 * 60_000).toISOString())
   const { data, error } = await admin.from('club_mensajes').select('id').eq('estado', 'programado').lte('programado_at', new Date().toISOString()).order('programado_at').limit(5)
   if (error) return 0
   let n = 0
   for (const r of (data ?? []) as { id: string }[]) {
+    if (Date.now() > hastaMs) break
     try {
-      if (await enviarMensaje(r.id, admin)) n++
+      if (await enviarMensaje(r.id, admin, hastaMs)) n++
     } catch (e) {
       console.error('[mensajes] envío:', e instanceof Error ? e.message : e)
     }
   }
-  // Si un envío quedó colgado (se cortó el servidor), vuelve a la cola a los 15 minutos.
-  await admin.from('club_mensajes').update({ estado: 'programado' }).eq('estado', 'enviando').eq('destinatarios', 0).lt('programado_at', new Date(Date.now() - 15 * 60_000).toISOString())
   return n
 }
 

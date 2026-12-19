@@ -37,23 +37,54 @@ function plantilla(titulo: string, cuerpo: string, pie: string, boton?: { texto:
   </div>`
 }
 
+// Resend acepta pocas solicitudes por segundo: los mails salen en fila, con una pausa entre uno y otro,
+// y si igual nos frena (límite), se reintenta con espera. Así un envío masivo no pierde mails.
+const PAUSA_MS = 550
+let fila: Promise<unknown> = Promise.resolve()
+let ultimo = 0
+const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function enFila<T>(tarea: () => Promise<T>): Promise<T> {
+  const p = fila.then(async () => {
+    const espera = ultimo + PAUSA_MS - Date.now()
+    if (espera > 0) await dormir(espera)
+    try {
+      return await tarea()
+    } finally {
+      ultimo = Date.now()
+    }
+  })
+  fila = p.catch(() => undefined)
+  return p
+}
+
 async function enviar(para: string, asunto: string, html: string, headers?: Record<string, string>): Promise<boolean> {
   const key = process.env.RESEND_API_KEY
   if (!key) {
     console.error('[egresados] falta RESEND_API_KEY: no se mandó el mail')
     return false
   }
-  try {
-    const { error } = await new Resend(key).emails.send({ from: remitente(), to: para, subject: asunto, html, ...(headers ? { headers } : {}) })
-    if (error) {
+  for (let intento = 0; intento < 4; intento++) {
+    try {
+      const { error } = await enFila(() => new Resend(key).emails.send({ from: remitente(), to: para, subject: asunto, html, ...(headers ? { headers } : {}) }))
+      if (!error) return true
+      const limite = /rate_limit|too_many/i.test(error.name ?? '') || (error as { statusCode?: number }).statusCode === 429
+      if (limite && intento < 3) {
+        await dormir(1500 * (intento + 1))
+        continue
+      }
       console.error('[egresados] Resend rechazó el mail:', error.name)
       return false
+    } catch (e) {
+      if (intento < 1) {
+        await dormir(1500)
+        continue
+      }
+      console.error('[egresados] no se pudo mandar el mail:', e instanceof Error ? e.name : 'Error')
+      return false
     }
-    return true
-  } catch (e) {
-    console.error('[egresados] no se pudo mandar el mail:', e instanceof Error ? e.name : 'Error')
-    return false
   }
+  return false
 }
 
 export function mandarInvitacion(p: { email: string; nombre: string; tipo: 'abanderado' | 'egresado' }) {

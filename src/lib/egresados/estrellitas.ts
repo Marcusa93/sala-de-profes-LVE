@@ -566,6 +566,15 @@ export async function anularCompra(movId: string, por: string, admin: TiendaDb =
   if (!a) throw new ErrorEgresados('No encontramos ese movimiento.', 404)
   const { error } = await admin.from('club_estrellitas').update({ anulado: true, restantes: 0 }).eq('id', movId).eq('anulado', false)
   if (error) throw error
+  // Si esa compra trajo una sorpresa, se anula con ella.
+  const { error: errSorpresa } = await admin
+    .from('club_estrellitas')
+    .update({ anulado: true, restantes: 0 })
+    .eq('egresado_id', a.egresado_id)
+    .eq('tipo', 'extra')
+    .eq('anulado', false)
+    .like('detalle', `%[sorpresa:${movId}]%`)
+  if (errSorpresa) console.error('[estrellitas] anular sorpresa:', errSorpresa.message)
   void auditarAnulacion({ egresado_id: a.egresado_id, mov_id: movId, cantidad: a.cantidad, restantes_antes: a.restantes, por })
 }
 

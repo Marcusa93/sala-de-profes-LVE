@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import webpush from 'web-push'
-import { db, ErrorEgresados, hoyAr } from './nucleo'
+import { db, ErrorEgresados, hoyAr, todasLasFilas } from './nucleo'
 import { SITIO_WEB } from '@/lib/tienda/web'
 import type { TiendaDb } from '@/lib/tienda/db'
 
@@ -275,11 +275,10 @@ export async function recordatorios(): Promise<Record<string, number>> {
     }
   }
 
-  const { data: personas } = await admin
-    .from('egresados')
-    .select('id, tipo, estado, motivo_estado, vence_el, updated_at, plan, plan_hasta, created_at')
-    .neq('estado', 'baja')
-  const lista = (personas ?? []) as {
+  const personas = await todasLasFilas<Record<string, unknown>>((d, h) =>
+    admin.from('egresados').select('id, tipo, estado, motivo_estado, vence_el, updated_at, plan, plan_hasta, created_at').neq('estado', 'baja').order('id').range(d, h),
+  )
+  const lista = personas as unknown as {
     id: string
     tipo: string
     estado: string
@@ -389,17 +388,20 @@ export async function recordatorios(): Promise<Record<string, number>> {
     if (hora >= 11 && hora < 20) {
       // "Te extrañamos": a los 21 días de su última visita (canje o compra), una vez por visita.
       const desde = new Date(Date.now() - 90 * 86400_000).toISOString()
+      // Todas las visitas (paginado: Supabase corta en 1000 y sin esto se perdían las más nuevas).
+      type V = { id: string; egresado_id: string; created_at: string }
       const [canjes, compras] = await Promise.all([
-        admin.from('egresados_canjes').select('id, egresado_id, created_at').eq('anulado', false).gte('created_at', desde),
-        admin.from('club_estrellitas').select('id, egresado_id, created_at').eq('tipo', 'compra').eq('anulado', false).gte('created_at', desde),
+        todasLasFilas<V>((d, h) => admin.from('egresados_canjes').select('id, egresado_id, created_at').eq('anulado', false).gte('created_at', desde).order('created_at', { ascending: false }).order('id').range(d, h)),
+        todasLasFilas<V>((d, h) => admin.from('club_estrellitas').select('id, egresado_id, created_at').eq('tipo', 'compra').eq('anulado', false).gte('created_at', desde).order('created_at', { ascending: false }).order('id').range(d, h)),
       ])
       const ultima = new Map<string, { id: string; at: string }>()
-      for (const v of [...((canjes.data ?? []) as { id: string; egresado_id: string; created_at: string }[]), ...((compras.data ?? []) as { id: string; egresado_id: string; created_at: string }[])]) {
+      for (const v of [...canjes, ...compras]) {
         const u = ultima.get(v.egresado_id)
         if (!u || v.created_at > u.at) ultima.set(v.egresado_id, { id: v.id, at: v.created_at })
       }
+      const deSocios = new Set(socios.map((s) => s.id))
       for (const [id, u] of ultima) {
-        if (!socios.some((s) => s.id === id)) continue
+        if (!deSocios.has(id)) continue
         const dias = Math.floor((Date.now() - new Date(u.at).getTime()) / 86400_000)
         if (dias < 21) continue
         const { data: est } = await admin.from('club_estrellitas').select('restantes').eq('egresado_id', id).eq('anulado', false).gt('restantes', 0).gte('vence_el', hoy)

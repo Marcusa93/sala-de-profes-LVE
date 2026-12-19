@@ -79,14 +79,28 @@ export async function GET(request: NextRequest) {
   // 1e. Auditoría de las estrellitas: repaso completo cada hora (las alertas quedan en Gestión)
   if (modoEgresados() === 'central') {
     await paso('estrellitas_auditoria', () => repasoEstrellitas((id) => leerVentaFudo(id, sucursalActual()), sucursalActual()))
-    // 1f. Club: mensajes programados del equipo (cada pulso) y premios por racha y amigos (una vez por hora)
-    await paso('club_mensajes', async () => (await import('@/lib/egresados/mensajes')).procesarMensajes())
-    if (new Date().getMinutes() < 10) {
-      await paso('club_fidelizacion', async () => (await import('@/lib/egresados/fidelizacion')).repasoFidelizacion())
+  }
+
+  // 1f. Club: mensajes del equipo (cada pulso) y premios por racha y amigos (una vez por hora).
+  //     Va al final y con tiempo tope: un envío grande nunca atrasa ventas, Fudo ni pagos.
+  //     Lo que no entra sigue en el próximo pulso, sin repetir a nadie.
+  const pasosClub = async () => {
+    if (modoEgresados() !== 'central') return
+    const hasta = Math.min(inicio + 105_000, Date.now() + 60_000)
+    if (Date.now() >= hasta) {
+      out.club_mensajes = 'para el próximo pulso'
+      return
+    }
+    await paso('club_mensajes', async () => (await import('@/lib/egresados/mensajes')).procesarMensajes(undefined, hasta))
+    if (new Date().getMinutes() < 10 && Date.now() < hasta) {
+      await paso('club_fidelizacion', async () => (await import('@/lib/egresados/fidelizacion')).repasoFidelizacion(undefined, hasta))
     }
   }
 
-  if (error) return NextResponse.json({ ok: false, fudo: error, ...out })
+  if (error) {
+    await pasosClub()
+    return NextResponse.json({ ok: false, fudo: error, ...out })
+  }
 
   // Fudo responde: los errores que eran solo de conexión (no de datos) se
   // cierran. Si no, un corte puntual dejaba el conteo bloqueado sin salida.
@@ -162,5 +176,6 @@ export async function GET(request: NextRequest) {
   //    de sincronizar los pagos de esa hora)
   await paso('control_compras', async () => (await controlDiarioCompras(admin)) ?? 'no toca')
 
+  await pasosClub()
   return NextResponse.json({ ok: true, ...out })
 }

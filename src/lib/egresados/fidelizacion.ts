@@ -1,6 +1,7 @@
-import { db, hoyAr } from './nucleo'
+import { db, hoyAr, todasLasFilas } from './nucleo'
 import { leerConfigEstrellitas } from './estrellitas'
 import { avisar } from './push'
+import { ultimasVisitas } from './mensajes'
 import { SITIO_WEB } from '@/lib/tienda/web'
 import type { TiendaDb } from '@/lib/tienda/db'
 import type { ConfigEstrellitas } from './tipos'
@@ -37,16 +38,27 @@ function restarSemanas(lunes: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-/** Da estrellitas extra una sola vez por marca. true si las dio. */
+/**
+ * Da estrellitas extra una sola vez por marca. true si las dio.
+ * Primero reclama el premio en egresados_avisos (clave única por persona): si dos procesos llegan
+ * a la vez, solo uno lo gana. Si después falla la carga, suelta el reclamo para reintentar.
+ */
 async function premiar(egresadoId: string, cantidad: number, texto: string, marca: string, cfg: ConfigEstrellitas, admin: TiendaDb): Promise<boolean> {
   if (!cfg.activo || cantidad <= 0) return false
-  const { count } = await admin
+  const { count, error: errCuenta } = await admin
     .from('club_estrellitas')
     .select('id', { count: 'exact', head: true })
     .eq('egresado_id', egresadoId)
     .eq('tipo', 'extra')
     .like('detalle', `%[${marca}]%`)
-  if (count) return false
+  if (errCuenta || count) return false
+  const clave = `premio:${marca}`
+  const { data: reclamo, error: errReclamo } = await admin
+    .from('egresados_avisos')
+    .upsert({ egresado_id: egresadoId, clave }, { onConflict: 'egresado_id,clave', ignoreDuplicates: true })
+    .select('clave')
+  if (errReclamo || !reclamo?.length) return false
+  const soltar = () => admin.from('egresados_avisos').delete().eq('egresado_id', egresadoId).eq('clave', clave)
   const { error } = await admin.from('club_estrellitas').insert({
     egresado_id: egresadoId,
     tipo: 'extra',
@@ -58,6 +70,7 @@ async function premiar(egresadoId: string, cantidad: number, texto: string, marc
   })
   if (error) {
     console.error('[fidelizacion] premio:', error.message)
+    await soltar()
     return false
   }
   return true
@@ -112,19 +125,25 @@ export async function rachaDe(egresadoId: string, cfg: ConfigEstrellitas, admin:
   return { semanas: n, esta_semana: esta, meta, faltan: enCiclo === 0 && n > 0 && esta ? meta : meta - enCiclo, premio: cfg.premio_racha }
 }
 
-async function repasoRachas(socios: Fila[], cfg: ConfigEstrellitas, admin: TiendaDb): Promise<number> {
+async function repasoRachas(socios: Fila[], cfg: ConfigEstrellitas, admin: TiendaDb, hastaMs: number): Promise<number> {
   if (cfg.premio_racha <= 0) return 0
   const hoyLunes = lunesDe(new Date().toISOString())
+  // Solo quien vino en los últimos 8 días puede haber completado una racha.
+  const visitas = await ultimasVisitas(admin, 8)
   let n = 0
   for (const s of socios) {
+    if (!visitas.has(s.id)) continue
+    if (Date.now() > hastaMs) break
     const r = await rachaDe(s.id, cfg, admin)
-    if (!r.esta_semana || r.semanas < r.meta || r.semanas % r.meta !== 0) continue
-    if (await premiar(s.id, cfg.premio_racha, `Racha de ${r.semanas} semanas seguidas`, `racha:${hoyLunes}`, cfg, admin)) {
+    if (r.semanas < r.meta || r.semanas % r.meta !== 0) continue
+    // La marca es la semana que completó la racha: si la completó el domingo a la noche, el lunes se premia igual (y una sola vez).
+    const semana = r.esta_semana ? hoyLunes : restarSemanas(hoyLunes, 1)
+    if (await premiar(s.id, cfg.premio_racha, `Racha de ${r.semanas} semanas seguidas`, `racha:${semana}`, cfg, admin)) {
       n++
       await avisar(s.id, {
         titulo: `¡Racha de ${r.semanas} semanas! 🔥`,
         cuerpo: `Viniste ${r.semanas} semanas seguidas y te regalamos ${cfg.premio_racha} estrellitas. Seguí así.`,
-        clave: `racha:${hoyLunes}`,
+        clave: `racha:${semana}`,
         mail: 'si_no_push',
       }, admin)
     }
@@ -156,16 +175,32 @@ export async function quienInvito(codigo: unknown, admin: TiendaDb = db()): Prom
   return ((data ?? []) as { id: string }[])[0]?.id ?? null
 }
 
-async function repasoAmigos(cfg: ConfigEstrellitas, admin: TiendaDb): Promise<number> {
+async function repasoAmigos(cfg: ConfigEstrellitas, admin: TiendaDb, hastaMs: number): Promise<number> {
   if (cfg.premio_amigo <= 0) return 0
-  const { data, error } = await admin.from('egresados').select('id, nombre, referido_por').not('referido_por', 'is', null).eq('estado', 'activo')
-  if (error) return 0
+  let lista: { id: string; nombre: string; referido_por: string }[]
+  let premiados: Set<string>
+  let activos: Set<string>
+  try {
+    lista = await todasLasFilas<{ id: string; nombre: string; referido_por: string }>((d, h) => admin.from('egresados').select('id, nombre, referido_por').not('referido_por', 'is', null).eq('estado', 'activo').order('id').range(d, h))
+    // Reclamos ya hechos (uno por persona): el par está completo cuando los dos tienen el suyo.
+    const reclamos = await todasLasFilas<{ egresado_id: string; clave: string }>((d, h) => admin.from('egresados_avisos').select('egresado_id, clave').like('clave', 'premio:amigo:%').order('clave').order('egresado_id').range(d, h))
+    premiados = new Set(reclamos.map((r) => `${r.egresado_id}|${r.clave}`))
+    const ids = [...new Set(lista.map((a) => a.referido_por))]
+    activos = new Set()
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await admin.from('egresados').select('id').in('id', ids.slice(i, i + 200)).eq('estado', 'activo')
+      for (const r of (data ?? []) as { id: string }[]) activos.add(r.id)
+    }
+  } catch {
+    return 0
+  }
   let n = 0
-  for (const a of (data ?? []) as { id: string; nombre: string; referido_por: string }[]) {
+  for (const a of lista) {
     if (a.referido_por === a.id) continue
-    // Ya premiado (la marca va en el movimiento del amigo)
-    const { count: ya } = await admin.from('club_estrellitas').select('id', { count: 'exact', head: true }).eq('egresado_id', a.id).like('detalle', `%[amigo:${a.id}]%`)
-    if (ya) continue
+    if (Date.now() > hastaMs) break
+    const clave = `premio:amigo:${a.id}`
+    const quienActivo = activos.has(a.referido_por)
+    if (premiados.has(`${a.id}|${clave}`) && (premiados.has(`${a.referido_por}|${clave}`) || !quienActivo)) continue
     // Cuenta cuando el amigo vino por primera vez (canje o compra), no solo cuando se anotó.
     const [{ count: canjes }, { count: compras }] = await Promise.all([
       admin.from('egresados_canjes').select('id', { count: 'exact', head: true }).eq('egresado_id', a.id).eq('anulado', false),
@@ -174,7 +209,7 @@ async function repasoAmigos(cfg: ConfigEstrellitas, admin: TiendaDb): Promise<nu
     if (!canjes && !compras) continue
     const nombre = a.nombre.split(' ')[0] ?? a.nombre
     const okAmigo = await premiar(a.id, cfg.premio_amigo, 'Llegaste al Club invitado por un amigo', `amigo:${a.id}`, cfg, admin)
-    const okQuien = await premiar(a.referido_por, cfg.premio_amigo, `Trajiste a ${nombre} al Club`, `amigo:${a.id}`, cfg, admin)
+    const okQuien = quienActivo && (await premiar(a.referido_por, cfg.premio_amigo, `Trajiste a ${nombre} al Club`, `amigo:${a.id}`, cfg, admin))
     if (okQuien) {
       n++
       await avisar(a.referido_por, {
@@ -200,7 +235,7 @@ export type Amigos = { enlace: string; invitados: number; vinieron: number; prem
 export async function amigosDe(egresadoId: string, cfg: ConfigEstrellitas, admin: TiendaDb = db()): Promise<Amigos> {
   const [{ data: inv }, { count: vinieron }] = await Promise.all([
     admin.from('egresados').select('id').eq('referido_por', egresadoId),
-    admin.from('club_estrellitas').select('id', { count: 'exact', head: true }).eq('egresado_id', egresadoId).eq('tipo', 'extra').like('detalle', '%[amigo:%'),
+    admin.from('club_estrellitas').select('id', { count: 'exact', head: true }).eq('egresado_id', egresadoId).eq('tipo', 'extra').eq('anulado', false).like('detalle', '%[amigo:%').not('detalle', 'like', `%[amigo:${egresadoId}]%`),
   ])
   return { enlace: enlaceAmigo(egresadoId), invitados: (inv ?? []).length, vinieron: vinieron ?? 0, premio: cfg.premio_amigo }
 }
@@ -286,13 +321,12 @@ export async function serieBienvenida(socios: Fila[], admin: TiendaDb = db()): P
 
 // --- Repaso (lo llama el pulso una vez por hora) ---------------------------------------
 
-export async function repasoFidelizacion(admin: TiendaDb = db()): Promise<Record<string, number>> {
+export async function repasoFidelizacion(admin: TiendaDb = db(), hastaMs = Date.now() + 60_000): Promise<Record<string, number>> {
   const cfg = await leerConfigEstrellitas(admin)
   if (!cfg?.activo) return {}
   const hora = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', hourCycle: 'h23' }))
   if (hora < 10 || hora >= 22) return {}
-  const { data } = await admin.from('egresados').select('id, tipo, created_at').eq('tipo', 'egresado').eq('estado', 'activo')
-  const socios = (data ?? []) as Fila[]
-  const [rachas, amigos] = await Promise.all([repasoRachas(socios, cfg, admin), repasoAmigos(cfg, admin)])
+  const socios = await todasLasFilas<Fila>((d, h) => admin.from('egresados').select('id, tipo, created_at').eq('tipo', 'egresado').eq('estado', 'activo').order('id').range(d, h))
+  const [rachas, amigos] = await Promise.all([repasoRachas(socios, cfg, admin, hastaMs), repasoAmigos(cfg, admin, hastaMs)])
   return { rachas, amigos }
 }

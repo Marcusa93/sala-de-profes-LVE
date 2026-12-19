@@ -47,9 +47,9 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, email: await probarMensaje(b, auth.user.id, admin) })
       case 'crear': {
         const quien = (await nombreDe(admin, auth.user.id)) ?? 'Equipo'
-        const m = await crearMensaje(b, quien, admin)
-        await auditar(admin, auth.user.id, 'club_mensaje', 'club_mensajes', m.id, `${m.estado === 'enviado' ? 'Mandó' : 'Programó'} el mensaje "${m.titulo}"`)
-        return NextResponse.json({ ok: true, mensaje: m })
+        const { fila: m, ahora, repetido } = await crearMensaje(b, quien, admin)
+        if (!repetido) await auditar(admin, auth.user.id, 'club_mensaje', 'club_mensajes', m.id, `${ahora ? 'Mandó' : 'Programó'} el mensaje "${m.titulo}"`)
+        return NextResponse.json({ ok: true, mensaje: m, ahora })
       }
       case 'cancelar': {
         const id = String(b.id ?? '')

@@ -57,7 +57,11 @@ const ahoraLocal = (min = 60) => {
 }
 
 export function Mensajes() {
-  const { data, error, mutate } = useSWR<PanelMensajes>('/api/egresados/mensajes', apiFetcher, { shouldRetryOnError: false })
+  const { data, error, mutate } = useSWR<PanelMensajes>('/api/egresados/mensajes', apiFetcher, {
+    shouldRetryOnError: false,
+    // Mientras un mensaje está saliendo, el historial se actualiza solo.
+    refreshInterval: (d) => (d?.mensajes.some((m) => m.estado === 'enviando' || (m.estado === 'programado' && Date.parse(m.programado_at) <= Date.now())) ? 4000 : 0),
+  })
   const { preguntar, ventana } = usePregunta()
   if (error) return <p className="rounded-2xl bg-[#fdf6ec] p-4 text-sm text-[#8a5410] ring-1 ring-[#f3dc9a]">{error.message}</p>
   if (!data) return <LoadingState />
@@ -120,6 +124,8 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
   const [elegidos, setElegidos] = useState<Set<string>>(new Set())
   const [excluir, setExcluir] = useState<Set<string>>(new Set())
   useEffect(() => setExcluir(new Set()), [tipo, plan, dias])
+  // Identifica este envío: si el pedido se corta y se toca "Mandar" de nuevo, no sale dos veces.
+  const [idEnvio, setIdEnvio] = useState(() => crypto.randomUUID())
 
   const segmento = useMemo<Segmento>(() => {
     if (tipo === 'personas') return { tipo, ids: [...elegidos] }
@@ -185,12 +191,10 @@ function Redactor({ data, preguntar, onEnviado }: { data: PanelMensajes; pregunt
     if (ok === null) return
     setOcupado('enviar')
     try {
-      const r = await postJson<{ mensaje: MensajeFila }>('/api/egresados/mensajes', { accion: 'crear', ...cuerpoMsg() })
-      successToast(
-        r.mensaje.estado === 'enviado'
-          ? `Enviado: ${r.mensaje.push_ok} por aviso y ${r.mensaje.mail_ok} por mail`
-          : `Programado para el ${fmtFechaHora(r.mensaje.programado_at)}`,
-      )
+      // El mismo id en cada reintento: si el primer pedido llegó, no se crea un segundo mensaje.
+      const r = await postJson<{ mensaje: MensajeFila; ahora: boolean }>('/api/egresados/mensajes', { accion: 'crear', id: idEnvio, ...cuerpoMsg() })
+      successToast(r.ahora ? `Saliendo a ${conteo.total} socios. En el historial ves cómo va.` : `Programado para el ${fmtFechaHora(r.mensaje.programado_at)}`)
+      setIdEnvio(crypto.randomUUID())
       setTitulo('')
       setCuerpo('')
       setBoton('')
