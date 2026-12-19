@@ -348,27 +348,47 @@ export async function detectar(admin: SupabaseClient, ahora = new Date()): Promi
 
 export type Externa = { clave: string; titulo: string; detalle?: string; enlace_url?: string; pide?: Pide }
 
-/** Alta de anomalías que detectan los controles de afuera (ej. el control de producción). Idempotente por clave. */
-export async function cargarExternas(admin: SupabaseClient, items: unknown[], ahora = new Date()): Promise<number> {
+/**
+ * Alta de anomalías que detectan los controles programados (producción, stock, compras, pan).
+ * La clave identifica el problema: si ya hay una abierta con esa clave no se repite; si se
+ * cerró y vuelve a aparecer otro día, entra de nuevo.
+ */
+export async function cargarExternas(admin: SupabaseClient, items: unknown[], ahora = new Date()): Promise<TareaTurno[]> {
   const fecha = fechaOperativa(ahora)
+  const { data: abiertas } = await admin.from('turno_tareas').select('ref').eq('origen', 'externa').in('estado', ABIERTAS).limit(500)
+  const yaAbiertas = new Set(((abiertas ?? []) as { ref: string | null }[]).map((a) => a.ref))
   const filas = items.slice(0, 40).map((x) => {
     const v = (x ?? {}) as Record<string, unknown>
     const clave = limpio(v.clave, 120).replace(/[^\w:.-]/g, '')
     const titulo = limpio(v.titulo, 140)
-    if (!clave || titulo.length < 3) return null
+    if (!clave || titulo.length < 3 || yaAbiertas.has(clave)) return null
     const pide: Pide = v.pide === 'nota' || v.pide === 'dato' ? v.pide : 'check'
     const enlace = limpio(v.enlace_url, 200)
     return {
-      fecha, turno: 'dia', origen: 'externa', tipo: 'control', ref: clave, clave: `ext:${clave}`, momento: 'turno',
+      fecha, turno: 'dia', origen: 'externa', tipo: 'control', ref: clave, clave: `ext:${clave}:${fecha}`, momento: 'turno',
       titulo, detalle: limpio(v.detalle, 800) || null, enlace_url: enlace.startsWith('/') ? enlace : null,
       pide, pide_etiqueta: pide === 'nota' ? 'Qué se hizo' : null, orden: 6,
       limite_at: null,
     }
   }).filter(Boolean) as Record<string, unknown>[]
-  if (!filas.length) return 0
-  const { data, error } = await admin.from('turno_tareas').upsert(filas, { onConflict: 'clave', ignoreDuplicates: true }).select('id')
+  if (!filas.length) return []
+  const { data, error } = await admin.from('turno_tareas').upsert(filas, { onConflict: 'clave', ignoreDuplicates: true }).select('*')
   if (error) throw error
-  return (data ?? []).length
+  return (data ?? []) as TareaTurno[]
+}
+
+/** Avisa al encargado de turno lo nuevo que entra en las 5 que tiene a la vista. Antes del arranque, nada. */
+export async function avisarNuevas(admin: SupabaseClient, nuevas: TareaTurno[], ahora = new Date()): Promise<number> {
+  const fecha = fechaOperativa(ahora)
+  if (!nuevas.length || !enMarcha(await leerAjustes(admin), fecha)) return 0
+  const { data: fila } = await admin.from('turno_tareas').select('*').in('estado', ABIERTAS).in('origen', ['sistema', 'externa']).limit(500)
+  const vis = visiblesParaEncargado((fila ?? []) as TareaTurno[])
+  const aVista = nuevas.filter((n) => vis.has(n.id))
+  if (!aVista.length) return 0
+  const b = new Buzon()
+  b.agregar(await encargadosDeTurno(admin, fecha), aVista.map((n) => n.titulo).join(' · '))
+  await b.mandar(() => (aVista.length === 1 ? '📋 Nueva para resolver' : `📋 ${aVista.length} nuevas para resolver`), '/turno')
+  return aVista.length
 }
 
 // --- Avisos -------------------------------------------------------------------
@@ -416,16 +436,7 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
   const getEncargados = async () => (encargados ??= await encargadosDeTurno(admin, fecha))
 
   // Solo se avisa lo nuevo que entra en las 5 que ve el encargado; el resto espera su turno.
-  if (nuevas.length) {
-    const { data: fila } = await admin.from('turno_tareas').select('*').in('estado', ABIERTAS).in('origen', ['sistema', 'externa']).limit(500)
-    const vis = visiblesParaEncargado((fila ?? []) as TareaTurno[])
-    const aVista = nuevas.filter((n) => vis.has(n.id))
-    if (aVista.length) {
-      const b = new Buzon()
-      b.agregar(await getEncargados(), aVista.map((n) => n.titulo).join(' · '))
-      await b.mandar(() => (aVista.length === 1 ? '📋 Nueva para resolver' : `📋 ${aVista.length} nuevas para resolver`), '/turno')
-    }
-  }
+  await avisarNuevas(admin, nuevas, ahora)
 
   const { data } = await admin.from('turno_tareas').select('*').in('estado', ABIERTAS).not('limite_at', 'is', null).lte('limite_at', ahora.toISOString()).limit(300)
   const vencidas = (data ?? []) as TareaTurno[]
