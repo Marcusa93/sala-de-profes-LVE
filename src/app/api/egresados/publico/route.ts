@@ -18,6 +18,9 @@ import { avisar, clavePublicaPush, desuscribir, suscribir } from '@/lib/egresado
 import * as club from '@/lib/egresados/club'
 import { leerConfigEstrellitas, leerKiosco } from '@/lib/egresados/estrellitas'
 import { cartaParaGustos, guardarGustos } from '@/lib/egresados/gustos'
+import { bandejaDe, cambiarMails, marcarLeido } from '@/lib/egresados/mensajes'
+import { fidelidadDe, premioAvisos } from '@/lib/egresados/fidelizacion'
+import { db } from '@/lib/egresados/nucleo'
 
 // ---------------------------------------------------------------------------
 // /api/egresados/publico — "Mi libreta" desde la landing (solo Santa Fe).
@@ -57,7 +60,7 @@ export async function POST(request: Request) {
         return ok({ planes: (await club.leerPlanes(undefined, true)).map(({ activo: _a, orden: _o, cupo: _c, ...p }) => p), cobro: club.cobroDisponible() })
       case 'alta_club': {
         // Si el email ya existe, no se avisa: se manda el código igual y entra a su libreta.
-        await club.altaClub({ nombre: b.nombre, email: b.email, telefono: b.telefono, acepta: b.acepta, cumple: b.cumple, dni: b.dni })
+        await club.altaClub({ nombre: b.nombre, email: b.email, telefono: b.telefono, acepta: b.acepta, cumple: b.cumple, dni: b.dni, amigo: b.amigo })
         const r = await pedirCodigo(String(b.email ?? ''))
         if (r) await mandarCodigo({ email: r.egresado.email, nombre: r.egresado.nombre, codigo: r.codigo })
         return ok({ ok: true })
@@ -110,8 +113,30 @@ export async function POST(request: Request) {
       }
       case 'libreta': {
         const e = await egresadoDeSesion(token)
-        const [libreta, extras] = await Promise.all([libretaDe(e), extrasLibreta(e.id)])
-        return ok({ libreta: extras ? { ...libreta, ...extras } : libreta })
+        const [libreta, extras, bandeja, fidelidad, pref] = await Promise.all([
+          libretaDe(e),
+          extrasLibreta(e.id),
+          bandejaDe(e.id),
+          fidelidadDe(e),
+          db().from('egresados').select('mail_baja').eq('id', e.id).maybeSingle(),
+        ])
+        const comunidad = {
+          bandeja,
+          fidelidad,
+          mails: (pref.data as { mail_baja?: boolean } | null)?.mail_baja !== true,
+        }
+        return ok({ libreta: { ...libreta, ...(extras ?? {}), comunidad } })
+      }
+      // Mensajes de la libreta: marcar leído (uno o "todos") y la preferencia de mails.
+      case 'leido': {
+        const e = await egresadoDeSesion(token)
+        await marcarLeido(e.id, b.id)
+        return ok({ ok: true })
+      }
+      case 'mails': {
+        const e = await egresadoDeSesion(token)
+        await cambiarMails(e.id, b.quiere !== false)
+        return ok({ ok: true })
       }
       case 'redes': {
         const e = await egresadoDeSesion(token)
@@ -152,7 +177,9 @@ export async function POST(request: Request) {
       case 'push_alta': {
         const e = await egresadoDeSesion(token)
         await suscribir(e.id, b.suscripcion, request.headers.get('x-cliente-ua'))
-        return ok({ ok: true })
+        // Premio por activar los avisos (una sola vez)
+        const premio = await premioAvisos(e.id).catch(() => 0)
+        return ok({ ok: true, premio })
       }
       case 'push_baja': {
         const e = await egresadoDeSesion(token)
@@ -161,7 +188,7 @@ export async function POST(request: Request) {
       }
       case 'push_prueba': {
         const e = await egresadoDeSesion(token)
-        const n = await avisar(e.id, { titulo: '¡Avisos activados! 🔔', cuerpo: `Hola ${e.nombre.split(' ')[0]}, así te vamos a avisar las novedades de tu libreta.` })
+        const n = await avisar(e.id, { titulo: '¡Avisos activados! 🔔', cuerpo: `Hola ${e.nombre.split(' ')[0]}, así te vamos a avisar las novedades de tu libreta.`, bandeja: false })
         return ok({ ok: true, enviados: n })
       }
       case 'salir':

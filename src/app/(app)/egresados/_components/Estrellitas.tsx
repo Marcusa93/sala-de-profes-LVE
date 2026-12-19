@@ -20,8 +20,8 @@ import { usePregunta } from './Pregunta'
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-AR')}`
 const NOMBRE_PLAN: Record<PlanId, string> = { gratis: 'Recreo', premium: 'Cuadro de Honor', gold: 'Medalla de Oro' }
 const MOTIVOS = [
-  { texto: 'Trajo a un amigo que se sumó al Club', cantidad: 50 },
   { texto: 'Historia en Instagram etiquetando a LVE', cantidad: 20 },
+  { texto: 'Reseña en Google', cantidad: 20 },
 ]
 
 export function Estrellitas({ lista, esSocio }: { lista: EgresadoStaff[]; esSocio: boolean }) {
@@ -124,6 +124,12 @@ function Reglas({ data, esSocio, onCambio }: { data: PanelEstrellitas; esSocio: 
   const [guardando, setGuardando] = useState(false)
   useEffect(() => setC(data.config), [data.config])
   const n = (v: string) => Number(v.replace(',', '.'))
+  type Num = 'premio_avisos' | 'premio_amigo' | 'racha_semanas' | 'premio_racha' | 'sorpresa_cada' | 'premio_sorpresa'
+  const num = (k: Num, label: string, ayuda: string) => (
+    <Campo label={label} ayuda={ayuda}>
+      {(id) => <input id={id} inputMode="numeric" className={INPUT} value={c[k]} onChange={(e) => setC({ ...c, [k]: Number(e.target.value.replace(/\D/g, '')) || 0 })} />}
+    </Campo>
+  )
 
   async function guardar() {
     setGuardando(true)
@@ -165,6 +171,17 @@ function Reglas({ data, esSocio, onCambio }: { data: PanelEstrellitas; esSocio: 
         </div>
         <Interruptor activo={c.finde_doble} onChange={(v) => setC({ ...c, finde_doble: v })} label="Doble el fin de semana" descripcion="Sábados y domingos, los días con menos ventas." />
         <Interruptor activo={c.cumple_doble} onChange={(v) => setC({ ...c, cumple_doble: v })} label="Doble en el mes del cumpleaños" />
+        <div className="space-y-2 rounded-xl bg-[#f7f4ef] p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7d6c64]">Premios para que vuelvan (0 = apagado)</p>
+          <div className="grid grid-cols-2 gap-2">
+            {num('premio_avisos', 'Activar avisos', 'Una vez, al activar los avisos del teléfono.')}
+            {num('premio_amigo', 'Traé un amigo', 'Para los dos, cuando el amigo viene por primera vez.')}
+            {num('racha_semanas', 'Racha: semanas', 'Semanas seguidas viniendo para el premio.')}
+            {num('premio_racha', 'Racha: premio', 'Se repite cada vez que completa la racha.')}
+            {num('sorpresa_cada', 'Sorpresa: 1 cada', 'Compras, en promedio (al azar).')}
+            {num('premio_sorpresa', 'Sorpresa: premio', 'La caja lo festeja al sumar.')}
+          </div>
+        </div>
         {esSocio && (
           <button type="button" disabled={guardando} onClick={() => void guardar()} className="h-11 w-full rounded-xl bg-[#006d5a] text-sm font-bold text-white disabled:opacity-40">
             {guardando ? 'Guardando…' : 'Guardar reglas'}

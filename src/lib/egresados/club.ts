@@ -387,7 +387,7 @@ export async function guardarDni(e: FilaClub, v: unknown, admin: TiendaDb = db()
   }
 }
 
-export async function altaClub(d: { nombre: unknown; email: unknown; telefono: unknown; acepta: unknown; cumple?: unknown; dni?: unknown }, admin: TiendaDb = db()) {
+export async function altaClub(d: { nombre: unknown; email: unknown; telefono: unknown; acepta: unknown; cumple?: unknown; dni?: unknown; amigo?: unknown }, admin: TiendaDb = db()) {
   const nombre = String(d.nombre ?? '').trim().replace(/\s+/g, ' ').slice(0, 120)
   const email = String(d.email ?? '').trim().toLowerCase().slice(0, 160)
   const telefono = String(d.telefono ?? '').replace(/[^\d+]/g, '').slice(0, 20)
@@ -406,11 +406,19 @@ export async function altaClub(d: { nombre: unknown; email: unknown; telefono: u
   // La cuenta queda asociada a una persona: un DNI, una cuenta.
   await dniLibre(dni, admin)
 
-  const { data, error } = await admin
+  // Traé un amigo: quién lo invitó (los premios se dan cuando viene por primera vez).
+  const { quienInvito } = await import('./fidelizacion')
+  const referido = await quienInvito(d.amigo, admin).catch(() => null)
+  const fila = { nombre, email, telefono, dni, tipo: 'egresado', plan: 'gratis', origen: referido ? 'amigo' : 'web', terminos_at: new Date().toISOString(), cumple: leerCumple(d.cumple) }
+  let { data, error } = await admin
     .from('egresados')
-    .insert({ nombre, email, telefono, dni, tipo: 'egresado', plan: 'gratis', origen: 'web', terminos_at: new Date().toISOString(), cumple: leerCumple(d.cumple) })
+    .insert({ ...fila, ...(referido ? { referido_por: referido } : {}) })
     .select('id')
     .single()
+  // Sin la columna referido_por (falta la migración del 01/01): el alta no se frena por eso.
+  if (error && referido && /referido_por/.test(error.message ?? '')) {
+    ;({ data, error } = await admin.from('egresados').insert(fila).select('id').single())
+  }
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       if (/dni/i.test((error as { message?: string }).message ?? '')) throw new ErrorEgresados('Ese DNI ya está en el Club. Entrá con tu email.', 409, 'ya_existe')

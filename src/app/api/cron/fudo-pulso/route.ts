@@ -79,6 +79,11 @@ export async function GET(request: NextRequest) {
   // 1e. Auditoría de las estrellitas: repaso completo cada hora (las alertas quedan en Gestión)
   if (modoEgresados() === 'central') {
     await paso('estrellitas_auditoria', () => repasoEstrellitas((id) => leerVentaFudo(id, sucursalActual()), sucursalActual()))
+    // 1f. Club: mensajes programados del equipo (cada pulso) y premios por racha y amigos (una vez por hora)
+    await paso('club_mensajes', async () => (await import('@/lib/egresados/mensajes')).procesarMensajes())
+    if (new Date().getMinutes() < 10) {
+      await paso('club_fidelizacion', async () => (await import('@/lib/egresados/fidelizacion')).repasoFidelizacion())
+    }
   }
 
   if (error) return NextResponse.json({ ok: false, fudo: error, ...out })

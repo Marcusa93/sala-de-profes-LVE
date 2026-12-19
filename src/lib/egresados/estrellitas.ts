@@ -47,6 +47,12 @@ const CONFIG_BASE: ConfigEstrellitas = {
   finde_doble: true,
   cumple_doble: true,
   vence_meses: 12,
+  premio_avisos: 10,
+  racha_semanas: 4,
+  premio_racha: 20,
+  premio_amigo: 25,
+  sorpresa_cada: 10,
+  premio_sorpresa: 10,
 }
 
 type FilaE = { id: string; tipo: string; plan?: string | null; plan_hasta?: string | null; cumple?: string | null }
@@ -78,6 +84,12 @@ export async function leerConfigEstrellitas(admin: TiendaDb = db()): Promise<Con
     finde_doble: r.finde_doble !== false,
     cumple_doble: r.cumple_doble !== false,
     vence_meses: Number(r.vence_meses ?? CONFIG_BASE.vence_meses) || CONFIG_BASE.vence_meses,
+    premio_avisos: Number(r.premio_avisos ?? CONFIG_BASE.premio_avisos),
+    racha_semanas: Number(r.racha_semanas ?? CONFIG_BASE.racha_semanas),
+    premio_racha: Number(r.premio_racha ?? CONFIG_BASE.premio_racha),
+    premio_amigo: Number(r.premio_amigo ?? CONFIG_BASE.premio_amigo),
+    sorpresa_cada: Number(r.sorpresa_cada ?? CONFIG_BASE.sorpresa_cada),
+    premio_sorpresa: Number(r.premio_sorpresa ?? CONFIG_BASE.premio_sorpresa),
   }
 }
 
@@ -129,7 +141,8 @@ function aMov(r: Record<string, unknown>): MovimientoEstrellitas {
     id: r.id as string,
     tipo: r.tipo as TipoMovEstrellitas,
     cantidad: Number(r.cantidad ?? 0),
-    detalle: (r.detalle as string | null) ?? null,
+    // Las marcas internas ("[racha:2027-01-04]") no se muestran.
+    detalle: ((r.detalle as string | null) ?? null)?.replace(/\s*\[[a-z]+:[^\]]*\]/g, '') ?? null,
     monto: Number(r.monto ?? 0),
     vence_el: (r.vence_el as string | null) ?? null,
     sucursal: (r.sucursal as SucursalEgresados | null) ?? null,
@@ -324,7 +337,7 @@ export async function sumarCompra(
   venta: DatosVenta,
   sucursal: SucursalEgresados,
   registradoPor: string,
-): Promise<{ egresado_id: string; sumadas: number; doble: 'finde' | 'cumple' | null; saldo: number }> {
+): Promise<{ egresado_id: string; sumadas: number; doble: 'finde' | 'cumple' | null; saldo: number; sorpresa: number }> {
   const admin = db()
   const { e, cfg } = await personaHabilitada(pase, admin)
   const id = String(venta.id ?? '')
@@ -388,16 +401,19 @@ export async function sumarCompra(
     por: registradoPor,
     sucursal,
   })
+  // Sorpresa al azar (1 de cada N compras): la caja lo festeja en el momento.
+  const { tirarSorpresa } = await import('./fidelizacion')
+  const sorpresa = await tirarSorpresa(e.id, (mov as { id: string } | null)?.id ?? id, cfg, admin).catch(() => 0)
   const despues = await estrellitasDe(e, admin, 1)
-  const saldo = despues?.saldo ?? c.total
+  const saldo = despues?.saldo ?? c.total + sorpresa
   // Aviso proactivo con lo que le gusta: "Te faltan 20 estrellitas para tu cortado".
   const oferta = despues?.sugerencias?.[0]
   // Si con esta compra llegó a un premio nuevo, el aviso festeja eso.
-  const nuevo = (despues?.kiosco ?? []).filter((k) => k.estrellitas > saldo - c.total && k.estrellitas <= saldo).sort((a, b) => b.estrellitas - a.estrellitas)[0]
+  const nuevo = (despues?.kiosco ?? []).filter((k) => k.estrellitas > saldo - c.total - sorpresa && k.estrellitas <= saldo).sort((a, b) => b.estrellitas - a.estrellitas)[0]
   void import('./push')
     .then((m) =>
       m.avisar(e.id, {
-        titulo: nuevo ? `¡Ya podés canjear ${nuevo.nombre.toLowerCase()}! 🎉` : `Sumaste ${c.total} estrellitas`,
+        titulo: nuevo ? `¡Ya podés canjear ${nuevo.nombre.toLowerCase()}! 🎉` : sorpresa ? `Sumaste ${c.total} estrellitas ¡y ${sorpresa} de sorpresa! 🎁` : `Sumaste ${c.total} estrellitas`,
         cuerpo: nuevo
           ? `Sumaste ${c.total} y tenés ${saldo}. Mostrá tu QR en la caja y es tuyo.`
           : oferta ? `Tenés ${saldo}. ${oferta.texto}.` : `Tenés ${saldo} para canjear en El Kiosco.`,
@@ -406,7 +422,7 @@ export async function sumarCompra(
       }),
     )
     .catch(() => {})
-  return { egresado_id: e.id, sumadas: c.total, doble: c.doble, saldo }
+  return { egresado_id: e.id, sumadas: c.total, doble: c.doble, saldo, sorpresa }
 }
 
 export async function canjearKiosco(
@@ -577,6 +593,16 @@ export async function guardarConfigEstrellitas(b: Record<string, unknown>, admin
     finde_doble: b.finde_doble === true,
     cumple_doble: b.cumple_doble === true,
     vence_meses: entero(b.vence_meses, 1, 60, 'Meses hasta que vencen'),
+    ...(b.premio_avisos == null
+      ? {}
+      : {
+          premio_avisos: entero(b.premio_avisos, 0, 500, 'Premio por activar avisos'),
+          racha_semanas: entero(b.racha_semanas, 2, 26, 'Semanas de la racha'),
+          premio_racha: entero(b.premio_racha, 0, 500, 'Premio por racha'),
+          premio_amigo: entero(b.premio_amigo, 0, 500, 'Premio por traer un amigo'),
+          sorpresa_cada: entero(b.sorpresa_cada, 0, 100, 'Sorpresa cada tantas compras'),
+          premio_sorpresa: entero(b.premio_sorpresa, 0, 500, 'Premio sorpresa'),
+        }),
     updated_at: new Date().toISOString(),
   }
   const { error } = await admin.from('club_estrellitas_config').upsert(fila)

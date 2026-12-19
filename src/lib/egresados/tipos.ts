@@ -297,6 +297,14 @@ export type ConfigEstrellitas = {
   finde_doble: boolean
   cumple_doble: boolean
   vence_meses: number
+  /** Fidelización (0 = apagado). */
+  premio_avisos: number
+  racha_semanas: number
+  premio_racha: number
+  premio_amigo: number
+  /** Una sorpresa cada tantas compras, en promedio. */
+  sorpresa_cada: number
+  premio_sorpresa: number
 }
 
 export type ItemKiosco = {

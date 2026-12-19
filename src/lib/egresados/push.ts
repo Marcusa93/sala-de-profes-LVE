@@ -28,7 +28,25 @@ export function clavePublicaPush(): string {
   return VAPID_PUBLIC
 }
 
-export type Aviso = { titulo: string; cuerpo: string; url?: string; clave?: string }
+/**
+ * mail: si además (o en lugar del teléfono) sale por mail.
+ *   'nunca' (por defecto) · 'si_no_push': solo si no le llegó al teléfono · 'siempre'.
+ * marketing: los mails de novedades automáticas respetan un tope semanal.
+ * bandeja: queda en "Mensajes" de su libreta (por defecto sí).
+ */
+export type Aviso = {
+  titulo: string
+  cuerpo: string
+  url?: string
+  clave?: string
+  boton?: string | null
+  push?: boolean
+  mail?: 'nunca' | 'si_no_push' | 'siempre'
+  marketing?: boolean
+  bandeja?: boolean
+  mensajeId?: string
+}
+export type ResultadoAviso = { push: number; mail: boolean; nuevo: boolean }
 
 // --- Suscripciones -----------------------------------------------------------------
 
@@ -51,47 +69,106 @@ export async function desuscribir(egresadoId: string, endpoint: unknown) {
 
 // --- Envío ---------------------------------------------------------------------------
 
+/** Tope de mails automáticos de novedades por persona (los del equipo no cuentan). */
+const TOPE_MAILS_SEMANA = 2
+
+function conMarca(url: string, id: string | null): string {
+  if (!id) return url
+  return `${url}${url.includes('?') ? '&' : '?'}m=${id}`
+}
+
 /**
- * Manda un aviso a todos los celulares de la persona. Con `clave`, lo manda una sola vez
- * (sirve para los recordatorios automáticos). Devuelve cuántos dispositivos lo recibieron.
+ * Manda un aviso a todos los celulares de la persona, lo deja en su bandeja y, si se pide,
+ * también por mail (con enlace de baja). Con `clave`, sale una sola vez.
  */
-export async function avisar(egresadoId: string, a: Aviso, admin: TiendaDb = db()): Promise<number> {
+export async function avisarDetalle(egresadoId: string, a: Aviso, admin: TiendaDb = db()): Promise<ResultadoAviso> {
+  const out: ResultadoAviso = { push: 0, mail: false, nuevo: false }
   try {
-    if (!listo()) return 0
-    const { data: subs } = await admin.from('egresados_push').select('id, endpoint, p256dh, auth').eq('egresado_id', egresadoId)
-    const lista = (subs ?? []) as { id: string; endpoint: string; p256dh: string; auth: string }[]
-    if (!lista.length) return 0
     if (a.clave) {
       const { data: nuevo, error } = await admin
         .from('egresados_avisos')
         .upsert({ egresado_id: egresadoId, clave: a.clave.slice(0, 200) }, { onConflict: 'egresado_id,clave', ignoreDuplicates: true })
         .select('clave')
-      if (error || !(nuevo ?? []).length) return 0
+      if (error || !(nuevo ?? []).length) return out
     }
-    const mensaje = JSON.stringify({
-      title: a.titulo,
-      body: a.cuerpo,
-      url: a.url ?? `${SITIO_WEB}/libreta`,
-      tag: a.clave?.split(':')[0] ?? 'libreta',
-    })
-    let ok = 0
-    await Promise.all(
-      lista.map(async (s) => {
-        try {
-          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, mensaje, { TTL: 24 * 3600 })
-          ok++
-          await admin.from('egresados_push').update({ ultimo_ok_at: new Date().toISOString() }).eq('id', s.id)
-        } catch (err) {
-          const code = (err as { statusCode?: number }).statusCode
-          if (code === 404 || code === 410) await admin.from('egresados_push').delete().eq('id', s.id)
-        }
-      }),
-    )
-    return ok
+    out.nuevo = true
+    const base = a.url ?? `${SITIO_WEB}/libreta`
+    // Bandeja: queda en su libreta (si la tabla todavía no existe, sigue igual).
+    let bandejaId: string | null = null
+    if (a.bandeja !== false) {
+      const { data } = await admin
+        .from('club_bandeja')
+        .insert({
+          egresado_id: egresadoId,
+          mensaje_id: a.mensajeId ?? null,
+          origen: a.mensajeId ? 'mensaje' : 'auto',
+          clave: a.clave?.slice(0, 200) ?? null,
+          titulo: a.titulo.slice(0, 120),
+          cuerpo: a.cuerpo.slice(0, 800),
+          url: a.url ?? null,
+        })
+        .select('id')
+        .maybeSingle()
+      bandejaId = (data as { id: string } | null)?.id ?? null
+    }
+    if (a.push !== false && listo()) {
+      const { data: subs } = await admin.from('egresados_push').select('id, endpoint, p256dh, auth').eq('egresado_id', egresadoId)
+      const lista = (subs ?? []) as { id: string; endpoint: string; p256dh: string; auth: string }[]
+      const mensaje = JSON.stringify({
+        title: a.titulo,
+        body: a.cuerpo,
+        url: conMarca(base, bandejaId),
+        tag: a.clave?.split(':')[0] ?? 'libreta',
+      })
+      await Promise.all(
+        lista.map(async (s) => {
+          try {
+            await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, mensaje, { TTL: 24 * 3600 })
+            out.push++
+            await admin.from('egresados_push').update({ ultimo_ok_at: new Date().toISOString() }).eq('id', s.id)
+          } catch (err) {
+            const code = (err as { statusCode?: number }).statusCode
+            if (code === 404 || code === 410) await admin.from('egresados_push').delete().eq('id', s.id)
+          }
+        }),
+      )
+    }
+    const modo = a.mail ?? 'nunca'
+    if (modo === 'siempre' || (modo === 'si_no_push' && out.push === 0)) {
+      out.mail = await mailDeAviso(egresadoId, a, conMarca(base, bandejaId), admin)
+    }
+    if (bandejaId && (out.push || out.mail)) {
+      await admin.from('club_bandeja').update({ push: out.push > 0, mail: out.mail }).eq('id', bandejaId)
+    }
+    return out
   } catch (e) {
     console.error('[egresados/push]', e instanceof Error ? e.message : e)
-    return 0
+    return out
   }
+}
+
+/** Compatibilidad: cuántos celulares lo recibieron. */
+export async function avisar(egresadoId: string, a: Aviso, admin: TiendaDb = db()): Promise<number> {
+  return (await avisarDetalle(egresadoId, a, admin)).push
+}
+
+async function mailDeAviso(egresadoId: string, a: Aviso, url: string, admin: TiendaDb): Promise<boolean> {
+  const { data } = await admin.from('egresados').select('nombre, email, estado, mail_baja').eq('id', egresadoId).maybeSingle()
+  const p = data as { nombre: string; email: string | null; estado: string; mail_baja?: boolean } | null
+  if (!p?.email || p.estado === 'baja' || p.mail_baja) return false
+  if (a.marketing) {
+    const { count } = await admin
+      .from('club_bandeja')
+      .select('id', { count: 'exact', head: true })
+      .eq('egresado_id', egresadoId)
+      .eq('mail', true)
+      .eq('origen', 'auto')
+      .gte('created_at', new Date(Date.now() - 7 * 86400_000).toISOString())
+    if ((count ?? 0) >= TOPE_MAILS_SEMANA) return false
+  }
+  const { mandarNovedad } = await import('./emails')
+  const { enlaceBaja } = await import('./mensajes')
+  return mandarNovedad({ email: p.email, nombre: p.nombre, titulo: a.titulo, cuerpo: a.cuerpo, boton: a.boton, url, baja: enlaceBaja(egresadoId) })
 }
 
 /** Para todos los que no están de baja (reglamento nuevo, novedades). */
@@ -145,9 +222,7 @@ function corto(t: string): string {
 
 export async function recordatorios(): Promise<Record<string, number>> {
   const admin = db()
-  if (!listo()) return { sin_vapid: 1 }
-  const { count } = await admin.from('egresados_push').select('id', { count: 'exact', head: true })
-  if (!count) return { sin_suscriptos: 1 }
+  // Aunque nadie tenga los avisos activados, los importantes salen por mail y quedan en la bandeja.
   const out: Record<string, number> = {}
   const suma = (k: string, n: number) => (out[k] = (out[k] ?? 0) + n)
   const hoy = hoyAr()
@@ -194,6 +269,8 @@ export async function recordatorios(): Promise<Record<string, number>> {
         titulo: `Se te vencen ${x.total} estrellitas ⭐`,
         cuerpo: `Vencen el ${d}/${m}. Canjealas en El Kiosco antes: mirá en tu libreta para qué te alcanzan.`,
         clave: `estrellitas_vencen:${x.fecha}`,
+        boton: 'Ver para qué me alcanzan',
+        mail: 'si_no_push',
       }, admin))
     }
   }
@@ -274,8 +351,10 @@ export async function recordatorios(): Promise<Record<string, number>> {
       const b = await club.beneficiosDe({ ...(socios.find((s) => s.id === c.id) ?? { id: c.id }), id: c.id, email: '', nombre: '', tipo: 'egresado', cumple: c.cumple }, admin)
       suma('cumple', await avisar(c.id, {
         titulo: '¡Feliz cumpleaños! 🎂',
-        cuerpo: b?.cumple.regalo ? `Te espera tu ${b.cumple.regalo.toLowerCase()} en La Vieja Escuela. Vale hasta dentro de 7 días.` : '¡Que tengas un gran día! Te esperamos para festejar.',
+        cuerpo: b?.cumple.regalo ? `Te espera tu ${b.cumple.regalo.toLowerCase()} en La Vieja Escuela. Vale hasta dentro de 7 días. Y este mes tus compras suman estrellitas dobles.` : '¡Que tengas un gran día! Te esperamos para festejar.',
         clave: `cumple:${hoy.slice(0, 4)}`,
+        boton: 'Ver mi regalo',
+        mail: 'si_no_push',
       }, admin))
     }
     const pagos = socios.filter((e) => e.plan && e.plan !== 'gratis' && (!e.plan_hasta || e.plan_hasta >= hoy))
@@ -296,34 +375,51 @@ export async function recordatorios(): Promise<Record<string, number>> {
           titulo: `Todavía tenés ${queda.join(' y ')} ☕`,
           cuerpo: `Se renueva el ${b.ciclo.renueva_texto} y no se acumula: vení a buscarlo antes.`,
           clave: `cupos:${c.desde}`,
+          mail: 'si_no_push',
+          marketing: true,
         }, admin))
       }
     }
     for (const e of pagos) {
       const b = await club.beneficiosDe({ ...e, email: '', nombre: '' }, admin)
       if (b?.regalo?.disponible && hora >= 10) {
-        suma('regalo', await avisar(e.id, { titulo: `¡Tu ${b.regalo.texto} te espera! 🎁`, cuerpo: 'Es un regalo de tu plan por seguir con nosotros. Retirala mostrando tu QR.', clave: `regalo:${b.plan.id}` }, admin))
+        suma('regalo', await avisar(e.id, { titulo: `¡Tu ${b.regalo.texto} te espera! 🎁`, cuerpo: 'Es un regalo de tu plan por seguir con nosotros. Retirala mostrando tu QR.', clave: `regalo:${b.plan.id}`, mail: 'si_no_push' }, admin))
       }
     }
     if (hora >= 11 && hora < 20) {
-      const { data: ultimos } = await admin
-        .from('egresados_canjes')
-        .select('id, egresado_id, created_at')
-        .eq('anulado', false)
-        .gte('created_at', new Date(Date.now() - 60 * 86400_000).toISOString())
-        .order('created_at', { ascending: false })
-      const visto = new Set<string>()
-      for (const c of (ultimos ?? []) as { id: string; egresado_id: string; created_at: string }[]) {
-        if (visto.has(c.egresado_id)) continue
-        visto.add(c.egresado_id)
-        if (!socios.some((s) => s.id === c.egresado_id)) continue
-        const dias = Math.floor((Date.now() - new Date(c.created_at).getTime()) / 86400_000)
-        if (dias < 14) continue
-        suma('te_extranamos', await avisar(c.egresado_id, {
+      // "Te extrañamos": a los 21 días de su última visita (canje o compra), una vez por visita.
+      const desde = new Date(Date.now() - 90 * 86400_000).toISOString()
+      const [canjes, compras] = await Promise.all([
+        admin.from('egresados_canjes').select('id, egresado_id, created_at').eq('anulado', false).gte('created_at', desde),
+        admin.from('club_estrellitas').select('id, egresado_id, created_at').eq('tipo', 'compra').eq('anulado', false).gte('created_at', desde),
+      ])
+      const ultima = new Map<string, { id: string; at: string }>()
+      for (const v of [...((canjes.data ?? []) as { id: string; egresado_id: string; created_at: string }[]), ...((compras.data ?? []) as { id: string; egresado_id: string; created_at: string }[])]) {
+        const u = ultima.get(v.egresado_id)
+        if (!u || v.created_at > u.at) ultima.set(v.egresado_id, { id: v.id, at: v.created_at })
+      }
+      for (const [id, u] of ultima) {
+        if (!socios.some((s) => s.id === id)) continue
+        const dias = Math.floor((Date.now() - new Date(u.at).getTime()) / 86400_000)
+        if (dias < 21) continue
+        const { data: est } = await admin.from('club_estrellitas').select('restantes').eq('egresado_id', id).eq('anulado', false).gt('restantes', 0).gte('vence_el', hoy)
+        const saldo = ((est ?? []) as { restantes: number }[]).reduce((a, r) => a + Number(r.restantes), 0)
+        suma('te_extranamos', await avisar(id, {
           titulo: 'Hace rato que no te vemos ☕',
-          cuerpo: 'Tu mesa te espera. Pasá por La Vieja Escuela, tenemos novedades.',
-          clave: `volve:${c.id}`,
+          cuerpo: saldo > 0
+            ? `Tu mesa te espera. Tenés ${saldo} estrellitas guardadas: mirá en tu libreta para qué te alcanzan.`
+            : 'Tu mesa te espera. Pasá por La Vieja Escuela, tenemos novedades.',
+          clave: `volve:${u.id}`,
+          mail: 'si_no_push',
+          marketing: true,
         }, admin))
+      }
+      // Bienvenida en tres pasos (solo dentro de su ventana: a los que ya pasaron no les llega todo junto).
+      try {
+        const fid = await import('./fidelizacion')
+        for (const [k, n] of Object.entries(await fid.serieBienvenida(socios, admin))) suma(k, n)
+      } catch (err) {
+        console.error('[push] bienvenida:', err instanceof Error ? err.message : err)
       }
     }
     const manana = new Date(Date.now() + 24 * 3600_000).toISOString()

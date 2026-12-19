@@ -37,14 +37,14 @@ function plantilla(titulo: string, cuerpo: string, pie: string, boton?: { texto:
   </div>`
 }
 
-async function enviar(para: string, asunto: string, html: string): Promise<boolean> {
+async function enviar(para: string, asunto: string, html: string, headers?: Record<string, string>): Promise<boolean> {
   const key = process.env.RESEND_API_KEY
   if (!key) {
     console.error('[egresados] falta RESEND_API_KEY: no se mandó el mail')
     return false
   }
   try {
-    const { error } = await new Resend(key).emails.send({ from: remitente(), to: para, subject: asunto, html })
+    const { error } = await new Resend(key).emails.send({ from: remitente(), to: para, subject: asunto, html, ...(headers ? { headers } : {}) })
     if (error) {
       console.error('[egresados] Resend rechazó el mail:', error.name)
       return false
@@ -153,5 +153,28 @@ export function mandarCobroFallido(p: { email: string; nombre: string; plan: str
       'Si ya la actualizaste, ignorá este mail.',
       { texto: 'Ver mi libreta', url: `${SITIO_WEB}/libreta#tu-plan` },
     ),
+  )
+}
+
+/**
+ * Novedades del Club (mensajes del equipo y avisos automáticos por mail).
+ * Siempre con enlace de baja y cabecera List-Unsubscribe (un toque en Gmail).
+ */
+export function mandarNovedad(p: { email: string; nombre: string; titulo: string; cuerpo: string; boton?: string | null; url: string; baja: string }) {
+  const nombre = esc(p.nombre.split(' ')[0] ?? p.nombre)
+  const parrafos = esc(p.cuerpo)
+    .split(/\n{2,}/)
+    .map((t) => `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">${t.replace(/\n/g, '<br>')}</p>`)
+    .join('')
+  return enviar(
+    p.email,
+    p.titulo,
+    plantilla(
+      esc(p.titulo),
+      `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">Hola ${nombre},</p>${parrafos}`,
+      `Te escribimos porque sos parte del Club LVE. <a href="${esc(p.baja)}" style="color:#5a5047">No quiero recibir más novedades por mail</a>.`,
+      { texto: esc(p.boton || 'Abrir mi libreta'), url: p.url },
+    ),
+    { 'List-Unsubscribe': `<${p.baja}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   )
 }

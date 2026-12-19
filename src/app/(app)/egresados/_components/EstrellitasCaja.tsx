@@ -23,9 +23,9 @@ const NOMBRE_PLAN: Record<string, string> = { gratis: 'Recreo', premium: 'Cuadro
 
 type Grupo = { nombre: string; min: number; max: number; opciones: { id: string; nombre: string }[] }
 type Stock = { ok: boolean; mensaje: string; producto?: string | null }
-type Respuesta = { ficha: Ficha; saldo: number; sumadas?: number; doble?: 'finde' | 'cumple' | null; item?: ItemKiosco; stock?: Stock | null }
+type Respuesta = { ficha: Ficha; saldo: number; sumadas?: number; doble?: 'finde' | 'cumple' | null; sorpresa?: number; item?: ItemKiosco; stock?: Stock | null }
 type Hecho =
-  | { tipo: 'suma'; cantidad: number; saldo: number; doble: 'finde' | 'cumple' | null; monto: number }
+  | { tipo: 'suma'; cantidad: number; saldo: number; doble: 'finde' | 'cumple' | null; monto: number; sorpresa: number }
   | { tipo: 'canje'; entregar: string; opciones: string[]; costo: number; saldo: number; stock: Stock | null }
 
 /** Fecha (AAAA-MM-DD) en Argentina: el día de la venta decide el doble de fin de semana. */
@@ -231,7 +231,7 @@ export function EstrellitasCaja({ ficha, onActualizar, onRegistrado }: { ficha: 
       const r = await postJson<Respuesta>('/api/egresados/escanear', { accion: 'sumar', pase: ficha.pase, venta: { id: v.id, elegible: v.elegible, fecha: v.fecha } })
       onActualizar(r.ficha)
       vibrar([30, 40, 60])
-      setHecho({ tipo: 'suma', cantidad: r.sumadas ?? 0, saldo: r.saldo, doble: r.doble ?? null, monto: v.elegible })
+      setHecho({ tipo: 'suma', cantidad: r.sumadas ?? 0, saldo: r.saldo, doble: r.doble ?? null, monto: v.elegible, sorpresa: r.sorpresa ?? 0 })
       setModo('nada')
       setVenta(null)
       setVentas(null)
@@ -744,6 +744,16 @@ function Comprobante({ hecho, nombre, onListo }: { hecho: Hecho; nombre: string;
         <p className="relative mt-1 text-sm">
           {nombre} sumó por {pesos(hecho.monto)}. Ahora tiene <b className="text-[#ffe27a]">{hecho.saldo}</b>.
         </p>
+        {hecho.sorpresa > 0 && (
+          <motion.p
+            initial={{ opacity: 0, y: 8, rotate: -2 }}
+            animate={{ opacity: 1, y: 0, rotate: -2 }}
+            transition={{ delay: 0.5, type: 'spring', stiffness: 240, damping: 14 }}
+            className="relative mx-auto mt-3 w-fit rounded-xl bg-[#f7c325] px-3 py-1.5 text-sm font-black text-[#3d2c24] shadow"
+          >
+            ¡Sorpresa! +{hecho.sorpresa} de regalo. Contáselo a {nombre} 🎁
+          </motion.p>
+        )}
         <button type="button" onClick={onListo} className="relative mt-3 h-11 w-full rounded-xl bg-white/10 text-sm font-bold text-white ring-1 ring-white/20">
           Listo
         </button>
