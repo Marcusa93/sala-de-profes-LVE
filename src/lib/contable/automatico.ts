@@ -227,7 +227,7 @@ const ORIGEN_EN_PALABRAS: Record<string, string> = {
   venta_dia: 'Son las ventas cerradas de un día en Fudo, separadas por medio de pago. Lo cobrado entra a la caja, a tarjetas a cobrar o a PedidosYa a cobrar, y del otro lado se registra la venta. El IVA de lo facturado se separa una vez por mes.',
   factura_gasto: 'Es un gasto cargado en Fudo. Del lado del debe va lo que se compró (mercadería o un gasto, según la categoría); del lado del haber, lo que se le debe al proveedor. Si la factura está en ARCA con IVA, el IVA va aparte como crédito fiscal.',
   pago_gasto: 'Es el pago de un gasto de Fudo: baja la deuda con el proveedor y sale la plata de la caja o del banco con que se pagó.',
-  pago_proveedor: 'Es un pago cargado en Cuentas corrientes (transferencia o cheque): baja la deuda con el proveedor. Si es un cheque diferido, la plata sale del banco recién cuando se debita.',
+  pago_proveedor: 'Es un pago a un proveedor, de una orden de pago o cargado en Cuentas corrientes: baja la deuda con el proveedor y sale del banco, de la caja principal o, si es un cheque, queda en cheques diferidos hasta que se debita.',
   debito_cheque: 'Se debitó un cheque emitido: deja de deberse el cheque y sale la plata del banco.',
   iva_ventas: 'Una vez por mes se separa el IVA de las ventas facturadas en ARCA: baja la venta (que se había registrado con IVA incluido) y sube la deuda de IVA.',
   compra_arca: 'Es una factura que está en ARCA y no en Fudo. Se asienta con la cuenta que se aprendió para ese proveedor.',
@@ -367,6 +367,24 @@ export const LECCIONES: Leccion[] = [
       nota: 'Entra en la principal (debe) y sale de la del local (haber). En total, la plata es la misma.',
     },
     practica: { texto: 'Ver cuánto hay en cada caja y banco', href: '/contable/traspasos' },
+  },
+  {
+    id: 'ordenes-pago',
+    titulo: 'Órdenes de pago',
+    minutos: 3,
+    para: 'operaciones',
+    parrafos: [
+      'Una orden de pago dice qué facturas de un proveedor se pagan y por cuánto. La arma una persona y la autoriza un socio que no sea el que la armó: así siempre son dos los que miran cada pago.',
+      'Para armarla se elige el proveedor y se marcan sus facturas sin pagar (las que Fudo tiene en cuenta corriente). Cada factura se paga entera; si hay que pagar solo una parte, va como pago a cuenta.',
+      'Cuando se paga, se carga con qué: transferencia (de qué banco), cheque o e-cheq (número y desde cuándo se cobra) o efectivo. Pueden ser varios pagos, por ejemplo dos cheques. Ahí baja la deuda, los cheques pasan al control de cheques y el asiento se arma solo.',
+      'Si después en Fudo se cambia la «Cta. Cte.» por el pago real, la app no lo cuenta dos veces. La orden se puede imprimir o guardar en PDF para mandarle al proveedor.',
+    ],
+    ejemplo: {
+      titulo: 'Se paga una factura de $ 300.000 con una transferencia del BBVA',
+      renglones: [{ cuenta: 'Proveedores', debe: 300000 }, { cuenta: 'Banco BBVA', haber: 300000 }],
+      nota: 'Baja lo que se le debe al proveedor (debe) y sale la plata del banco (haber). Si fuera un cheque diferido, el haber va a «cheques diferidos» hasta que el banco lo debita.',
+    },
+    practica: { texto: 'Ver las órdenes de pago', href: '/contable/ordenes' },
   },
   {
     id: 'bancos',

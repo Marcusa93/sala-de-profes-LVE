@@ -244,7 +244,17 @@ export default function CuentaProveedorPage() {
           )
         )}
         {c.saldoInicialOrigen === 'falta' && <p className="rounded-xl bg-[#fdf3e3] px-3 py-2 text-[11.5px] text-[#9a6418]">Falta el saldo al {fechaCorta(c.saldoAl)}: hasta que se cargue, el saldo no es real.</p>}
+        {c.pagadasConOrden.cantidad > 0 && (
+          <p className="rounded-xl bg-[#f3efe9] px-3 py-2 text-[11.5px] text-[#7d6c64]">
+            {c.pagadasConOrden.cantidad === 1 ? 'Una compra pagada' : `${c.pagadasConOrden.cantidad} compras pagadas`} con orden de pago ({pesos(c.pagadasConOrden.total)}) {c.pagadasConOrden.cantidad === 1 ? 'sigue' : 'siguen'} en cuenta corriente en Fudo. No se cuentan como deuda; conviene cambiarlas en Fudo por el pago real.
+          </p>
+        )}
         {data.arcaHasta && <p className="text-[11px] text-[#a39e97]">Facturas de ARCA cargadas en IVA hasta el {fechaCorta(data.arcaHasta)}.</p>}
+        {editable && c.saldo > 0.009 && (
+          <Link href={`/contable/ordenes/nueva?cuit=${c.cuit}`} className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#006d5a] py-2.5 text-sm font-bold text-white active:scale-[0.98]">
+            Armar una orden de pago
+          </Link>
+        )}
         {!c.enCuentaCorriente && editable && (
           <button type="button" className={BOTON} disabled={ocupado} onClick={() => void enviar({ accion: 'guardar', en_cuenta_corriente: true }, 'Agregado a cuentas corrientes')}>
             Llevar cuenta corriente de este proveedor
@@ -302,7 +312,7 @@ export default function CuentaProveedorPage() {
                   <span className={cn('shrink-0 whitespace-nowrap text-[12.5px] font-bold tabular-nums', m.importeAnulado != null ? 'text-[#a39e97] line-through' : m.debe ? 'text-[#3d2c24]' : 'text-[#006d5a]')}>
                     {m.importeAnulado != null ? pesos(m.importeAnulado) : m.debe ? `+${pesos(m.debe)}` : `−${pesos(m.haber)}`}
                   </span>
-                  {m.movimientoId && editable && (
+                  {m.movimientoId && !m.deOrden && editable && (
                     <button
                       type="button"
                       aria-label="Borrar"
@@ -350,7 +360,7 @@ export default function CuentaProveedorPage() {
             {c.gastosSinPagar.map((g) => (
               <li key={`${g.local}:${g.id}`} className="flex items-center gap-2 text-[12px]">
                 <span className="w-10 shrink-0 tabular-nums text-[#a39e97]">{fechaCorta(g.fecha)}</span>
-                <span className="min-w-0 flex-1 truncate text-[#3d2c24]">Fudo {NOMBRE_LOCAL[g.local]} #{g.id}{g.numero ? ` · ${g.numero}` : ''}</span>
+                <span className="min-w-0 flex-1 truncate text-[#3d2c24]">Fudo {NOMBRE_LOCAL[g.local]} #{g.id}{g.numero ? ` · ${g.numero}` : ''}{g.orden ? ` · orden N° ${g.orden.numero} (${g.orden.estado === 'armada' ? 'para autorizar' : 'para pagar'})` : ''}</span>
                 <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">{pesos(g.total)}</span>
               </li>
             ))}

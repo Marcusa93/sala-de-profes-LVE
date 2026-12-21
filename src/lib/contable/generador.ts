@@ -7,7 +7,8 @@ import { NOMBRE_LOCAL, claveGasto, cruzarCompras, type LocalFudo } from './cruce
 import { leerCompras, leerDecisiones, leerFudo } from './servidor'
 import { ventasFudoDelMes } from './ventas-servidor'
 import { PV_DE_LOCAL } from './ventas'
-import { leerGuardados } from './cuentas-servidor'
+import { leerCoberturas, leerGuardados } from './cuentas-servidor'
+import { pagosQueCuentan } from './ordenes'
 import { cargarPlan, leerConfig, registrarAsiento, type NuevoAsiento, type RenglonAsiento } from './plan-servidor'
 import { normalizar, type FaltaRegla, type ResumenGeneracion, type TipoRegla } from './automatico'
 import { r2, type ClaveCuenta } from './plan'
@@ -175,10 +176,11 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
   // --- B. Gastos de Fudo y sus pagos (con el IVA de ARCA si la factura cruza) --
   try {
     const desdeFudo = sumarDias(primerDia, -150)
-    const [fudo, compras, { decisiones }] = await Promise.all([
+    const [fudo, compras, { decisiones }, coberturas] = await Promise.all([
       leerFudo(desdeFudo),
       leerCompras(admin, { periodos: [periodoAnt(periodo), periodo, periodoSig(periodo)] }),
       leerDecisiones(admin),
+      leerCoberturas(admin),
     ])
     const leidosOk = fudo.filter((x) => !x.error)
     for (const x of fudo) if (x.error) resumen.errores.push(`Gastos de ${NOMBRE_LOCAL[x.local]}: ${x.error}`)
@@ -240,8 +242,12 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
           })
         }
       }
-      // Sus pagos (los de este mes, aunque el gasto sea de antes)
-      for (const p of conPagos.pagos) {
+      // Sus pagos (los de este mes, aunque el gasto sea de antes). Pagado con
+      // orden de pago: los que Fudo sume después son el de la orden, que ya
+      // tiene su asiento (pago_proveedor)
+      const cob = coberturas[claveGasto(g)]
+      const pagos = cob?.estado === 'pagada' ? pagosQueCuentan(conPagos.pagos, cob.pagadoAntes) : conPagos.pagos
+      for (const p of pagos) {
         if (!enRango(p.fecha) || Math.abs(p.importe) < 0.005) continue
         const c = cuentaMedio(g.local, p.medio, p.importe)
         if (c === 'ignorar') continue

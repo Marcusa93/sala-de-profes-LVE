@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { faltaTablaIva } from '@/lib/iva/servidor'
 import { cruzarCompras } from './cruce'
 import { SALDO_AL_INICIAL, armarCuentas, type CuentasRespuesta, type DetalleRespuesta, type MovimientoManual, type ProveedorGuardado } from './cuentas'
+import type { Cobertura } from './ordenes'
 import { erroresFudo, leerCompras, leerDecisiones, leerFudo } from './servidor'
 
 // ---------------------------------------------------------------------------
@@ -18,6 +19,8 @@ export const MENSAJE_FALTA_CHEQUES = 'Falta correr la migración 20261222_contab
 
 const COLUMNAS_BASE = 'id, cuit, tipo, fecha, importe, medio, cuenta, numero, fecha_cobro, nota'
 const COLUMNAS_MOVIMIENTO = `${COLUMNAS_BASE}, cheque_estado, cheque_debitado_el, cheque_motivo`
+/** Con la migración de órdenes de pago (20261229) */
+const COLUMNAS_CON_ORDEN = `${COLUMNAS_MOVIMIENTO}, orden_id`
 /** Falta una columna: la migración de cheques (20261222) no está corrida */
 export const faltaColumna = (err: unknown) => (err as { code?: string } | null)?.code === '42703'
 
@@ -37,6 +40,7 @@ export const aMovimiento = (d: Record<string, unknown>): MovimientoManual => ({
   cheque_estado: (d.cheque_estado as MovimientoManual['cheque_estado']) ?? (d.medio === 'cheque' || d.medio === 'echeq' ? 'pendiente' : null),
   cheque_debitado_el: dia(d.cheque_debitado_el),
   cheque_motivo: (d.cheque_motivo as string | null) ?? null,
+  orden_id: (d.orden_id as string | null) ?? null,
 })
 
 type Guardados = { guardados: ProveedorGuardado[]; manuales: MovimientoManual[]; sinTabla: boolean; sinCheques: boolean }
@@ -45,9 +49,11 @@ export async function leerGuardados(admin: SupabaseClient): Promise<Guardados> {
   const movimientos = (columnas: string) => admin.from('contable_movimientos').select(columnas).order('fecha').limit(10000)
   const [prov, primero] = await Promise.all([
     admin.from('contable_proveedores').select('cuit, nombre, en_cuenta_corriente, saldo_inicial, saldo_al, fudo_vinculados, fudo_excluidos, nota'),
-    movimientos(COLUMNAS_MOVIMIENTO),
+    movimientos(COLUMNAS_CON_ORDEN),
   ])
   let movs = primero
+  // Sin la migración de órdenes de pago, o tampoco la de cheques
+  if (faltaColumna(movs.error)) movs = await movimientos(COLUMNAS_MOVIMIENTO)
   const sinCheques = faltaColumna(movs.error)
   if (sinCheques) movs = await movimientos(COLUMNAS_BASE)
   if (prov.error || movs.error) {
@@ -73,6 +79,29 @@ export async function leerGuardados(admin: SupabaseClient): Promise<Guardados> {
 }
 
 /**
+ * Las facturas de Fudo que están en una orden de pago no anulada ('local:id').
+ * Sin la migración de órdenes de pago, ninguna.
+ */
+export async function leerCoberturas(admin: SupabaseClient): Promise<Record<string, Cobertura>> {
+  type Fila = { ref: string; pagado_antes: number; contable_ordenes_pago: { numero: number; estado: string } }
+  const { data, error } = await admin
+    .from('contable_orden_lineas')
+    .select('ref, pagado_antes, contable_ordenes_pago!inner(numero, estado)')
+    .eq('tipo', 'fudo')
+    .neq('contable_ordenes_pago.estado', 'anulada')
+    .limit(20000)
+  if (error) {
+    if (faltaTablaIva(error)) return {}
+    throw error
+  }
+  const r: Record<string, Cobertura> = {}
+  for (const f of (data ?? []) as unknown as Fila[]) {
+    r[f.ref] = { numero: Number(f.contable_ordenes_pago.numero), estado: f.contable_ordenes_pago.estado as Cobertura['estado'], pagadoAntes: Number(f.pagado_antes) }
+  }
+  return r
+}
+
+/**
  * Todas las cuentas. Para saber qué proveedor de Fudo es qué CUIT se cruzan
  * las compras de ARCA de los últimos meses con los gastos de Fudo (lo mismo
  * que la pestaña «Cruce con Fudo», con lo que unió una persona).
@@ -80,11 +109,12 @@ export async function leerGuardados(admin: SupabaseClient): Promise<Guardados> {
 async function calcular(admin: SupabaseClient) {
   const { guardados, manuales, sinTabla } = await leerGuardados(admin)
   const inicio = guardados.reduce((min, g) => (g.saldo_al < min ? g.saldo_al : min), SALDO_AL_INICIAL)
-  const [compras, { decisiones }, fudo] = await Promise.all([
+  const [compras, { decisiones }, fudo, coberturas] = await Promise.all([
     leerCompras(admin, { desdeFecha: sumarDias(inicio, -120) }),
     leerDecisiones(admin),
     // Pagos de ahora de gastos cargados hace meses: se leen gastos de bastante antes
     leerFudo(sumarDias(inicio, -150)),
+    leerCoberturas(admin),
   ])
   const gastos = fudo.flatMap((x) => x.gastos)
   const cruce = cruzarCompras({
@@ -102,7 +132,7 @@ async function calcular(admin: SupabaseClient) {
   }
   const aprendidos = Object.fromEntries(Object.entries(cruce.proveedores).map(([k, v]) => [k, v.cuit]))
 
-  const resultado = armarCuentas({ guardados, manuales, compras, gastos: gastos.map((g) => g.conPagos), aprendidos, cuitPorGasto, comprasCruzadas })
+  const resultado = armarCuentas({ guardados, manuales, compras, gastos: gastos.map((g) => g.conPagos), aprendidos, cuitPorGasto, comprasCruzadas, coberturas })
   const arcaHasta = compras.filter((c) => c.origen === 'arca').reduce<string | null>((max, c) => (!max || c.fecha > max ? c.fecha : max), null)
   const nombres = new Map<string, string>()
   for (const c of compras) if (!nombres.has(c.doc_nro)) nombres.set(c.doc_nro, c.denominacion ?? c.doc_nro)

@@ -177,6 +177,12 @@ export async function POST(request: Request) {
       case 'borrar_movimiento': {
         const id = String(b.id ?? '')
         if (!UUID.test(id)) return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 })
+        // Los pagos de una orden de pago se deshacen desde la orden (sin la migración, no hay)
+        const orden = await admin.from('contable_movimientos').select('orden_id').eq('id', id).maybeSingle()
+        if (orden.error && !faltaColumna(orden.error)) throw orden.error
+        if ((orden.data as { orden_id?: string | null } | null)?.orden_id) {
+          return NextResponse.json({ error: 'Es un pago de una orden de pago: se deshace desde la orden' }, { status: 400 })
+        }
         const { data, error } = await admin.from('contable_movimientos').delete().eq('id', id).select('cuit, tipo, fecha, importe').maybeSingle()
         if (error) throw error
         if (!data) return NextResponse.json({ error: 'Ese movimiento ya no estaba' }, { status: 404 })
