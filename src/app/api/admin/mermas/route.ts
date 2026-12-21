@@ -103,11 +103,12 @@ export async function GET(request: NextRequest) {
     const admin = createAdminClient()
 
     // Calcular sinceDate en AR time
-    const nowAR = new Date(new Date().toLocaleString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }))
-    const sinceAR = new Date(nowAR)
-    sinceAR.setDate(sinceAR.getDate() - days - 1) // -1 para capturar el snapshot anterior
+    // Solo el día (AAAA-MM-DD): la hora en formato en-CA («10:25:52 a.m.») no se
+    // puede volver a leer como fecha en el servidor
+    const todayStr = new Date().toLocaleString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).slice(0, 10)
+    const sinceAR = new Date(`${todayStr}T12:00:00Z`)
+    sinceAR.setUTCDate(sinceAR.getUTCDate() - days - 1) // -1 para capturar el snapshot anterior
     const sinceStr = sinceAR.toISOString().slice(0, 10)
-    const todayStr = nowAR.toISOString().slice(0, 10).slice(0, 10)
 
     // --- 1) Snapshots diarios ---
     const { data: snapshots } = await admin

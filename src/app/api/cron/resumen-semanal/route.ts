@@ -4,6 +4,7 @@ import { armarResumenSemanal, semanaAnterior } from '@/lib/reportes/resumen-sema
 import { liquidacionPDF } from '@/lib/liquidacion/pdf'
 import { enviarMailConAdjuntos, mailsDeRoles } from '@/lib/email/send'
 import { logAudit } from '@/lib/audit'
+import { APP_URL } from '@/lib/app-url'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/resumen-semanal — los lunes 8:00 (pg_cron, ver
@@ -29,7 +30,10 @@ export async function GET(request: NextRequest) {
       return new NextResponse(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
     }
 
-    const pdf = await liquidacionPDF(liq, request.nextUrl.origin, 'Resumen semanal')
+    // Logo y fuentes de la dirección pública: en la VPS la app escucha en
+    // 127.0.0.1 y la dirección del pedido sale https://127.0.0.1:3150, que no
+    // responde (el mail del lunes 21/12 no salió por eso)
+    const pdf = await liquidacionPDF(liq, APP_URL, 'Resumen semanal')
     const destinatarios = await mailsDeRoles(['socio'])
     const r = await enviarMailConAdjuntos({
       to: destinatarios,

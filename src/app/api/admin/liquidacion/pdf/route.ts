@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { calcularLiquidacion } from '@/lib/liquidacion/calcular'
 import { liquidacionPDF } from '@/lib/liquidacion/pdf'
 import { logAudit } from '@/lib/audit'
+import { APP_URL } from '@/lib/app-url'
 
 // ---------------------------------------------------------------------------
 // GET /api/admin/liquidacion/pdf?from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -36,8 +37,9 @@ export async function GET(request: NextRequest) {
 
     const quien = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || null
     const liq = await calcularLiquidacion(admin, from, to)
-    // Logo y fuentes se leen del propio sitio (public/brand y public/fonts)
-    const pdf = await liquidacionPDF(liq, request.nextUrl.origin, quien)
+    // Logo y fuentes se leen del propio sitio (public/brand y public/fonts), con
+    // la dirección pública: en la VPS la del pedido sale https://127.0.0.1:3150
+    const pdf = await liquidacionPDF(liq, APP_URL, quien)
 
     void logAudit(admin, {
       userId: user.id, userName: quien, action: 'liquidacion_pdf', module: 'asistencia', entityType: 'liquidacion',

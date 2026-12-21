@@ -88,8 +88,9 @@ export async function GET() {
     const admin = createAdminClient()
 
     // Fecha Argentina
-    const nowAR = new Date(new Date().toLocaleString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }))
-    const todayStr = nowAR.toISOString().slice(0, 10)
+    // Solo el día (AAAA-MM-DD): la hora en formato en-CA («10:25:52 a.m.») no se
+    // puede volver a leer como fecha en el servidor
+    const todayStr = new Date().toLocaleString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).slice(0, 10)
 
     // 1. Stock items con fudo_product_id — cost_source con select tolerante
     // (migración pendiente → sin la columna, ningún costo cuenta como real)
@@ -164,8 +165,8 @@ export async function GET() {
     }
 
     // 5. Mermas registradas en LVE (últimos 30 días)
-    const since30d = new Date(nowAR)
-    since30d.setDate(since30d.getDate() - 30)
+    const since30d = new Date(`${todayStr}T12:00:00Z`)
+    since30d.setUTCDate(since30d.getUTCDate() - 30)
     const { data: wasteLogs } = await admin
       .from('stock_logs')
       .select('stock_item_id, old_qty, new_qty, note')
