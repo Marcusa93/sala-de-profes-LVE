@@ -102,6 +102,26 @@ export async function leerCoberturas(admin: SupabaseClient): Promise<Record<stri
 }
 
 /**
+ * Lo que es anticipo (sin factura todavía) de cada orden de pago pagada:
+ * orden_id → importe. Sin la migración de órdenes de pago, nada.
+ */
+export async function leerAnticipos(admin: SupabaseClient): Promise<Record<string, number>> {
+  const { data, error } = await admin
+    .from('contable_orden_lineas')
+    .select('orden_id, importe, contable_ordenes_pago!inner(estado)')
+    .eq('tipo', 'a_cuenta')
+    .eq('contable_ordenes_pago.estado', 'pagada')
+    .limit(20000)
+  if (error) {
+    if (faltaTablaIva(error)) return {}
+    throw error
+  }
+  const r: Record<string, number> = {}
+  for (const f of (data ?? []) as { orden_id: string; importe: number }[]) r[f.orden_id] = Math.round(((r[f.orden_id] ?? 0) + Number(f.importe)) * 100) / 100
+  return r
+}
+
+/**
  * Todas las cuentas. Para saber qué proveedor de Fudo es qué CUIT se cruzan
  * las compras de ARCA de los últimos meses con los gastos de Fudo (lo mismo
  * que la pestaña «Cruce con Fudo», con lo que unió una persona).

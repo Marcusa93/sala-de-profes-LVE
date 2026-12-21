@@ -128,7 +128,7 @@ function ElegirFacturas({ cuit, alVolver }: { cuit: string; alVolver: () => void
           {libres.length > 1 && <button type="button" className="text-[12px] font-semibold text-[#006d5a]" onClick={todas}>Elegir todas</button>}
         </div>
         {!d.facturas.length ? (
-          <p className="text-[12px] text-[#7d6c64]">No tiene facturas sin pagar. Si igual hay que pagarle, poné un importe a cuenta.</p>
+          <p className="text-[12px] text-[#7d6c64]">No tiene facturas sin pagar. Si hay que pagarle antes de que llegue la factura, poné el importe como anticipo.</p>
         ) : (
           <ul className="space-y-1.5">
             {d.facturas.map((f) => {
@@ -151,7 +151,7 @@ function ElegirFacturas({ cuit, alVolver }: { cuit: string; alVolver: () => void
             })}
           </ul>
         )}
-        <label className="block space-y-1"><span className={LABEL}>Pago a cuenta (sin factura, o una parte de una)</span><input inputMode="decimal" className={cn(INPUT, 'tabular-nums')} placeholder="0" value={aCuenta} onChange={(e) => setACuenta(e.target.value)} /></label>
+        <label className="block space-y-1"><span className={LABEL}>Anticipo (todavía no llegó la factura)</span><input inputMode="decimal" className={cn(INPUT, 'tabular-nums')} placeholder="0" value={aCuenta} onChange={(e) => setACuenta(e.target.value)} /></label>
       </section>
 
       <section className={TARJETA}>

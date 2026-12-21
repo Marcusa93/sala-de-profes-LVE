@@ -227,7 +227,7 @@ export async function armarOrden(
     if (f.pendiente <= 0.009) throw new ErrorOrden(`${f.detalle} ya está pagada en Fudo`)
     lineas.push({ tipo: f.tipo, ref: f.ref, fecha: f.fecha, detalle: f.detalle, total: f.total, pagadoAntes: f.pagado, importe: f.pendiente })
   }
-  if (p.aCuenta > 0) lineas.push({ tipo: 'a_cuenta', ref: null, fecha: null, detalle: 'Pago a cuenta', total: null, pagadoAntes: 0, importe: p.aCuenta })
+  if (p.aCuenta > 0) lineas.push({ tipo: 'a_cuenta', ref: null, fecha: null, detalle: 'Anticipo (sin factura todavía)', total: null, pagadoAntes: 0, importe: p.aCuenta })
   if (!lineas.length) throw new ErrorOrden('Elegí al menos una factura o poné un importe a cuenta')
 
   const { data, error } = await admin.rpc('contable_armar_orden', {

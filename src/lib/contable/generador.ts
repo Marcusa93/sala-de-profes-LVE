@@ -7,8 +7,8 @@ import { NOMBRE_LOCAL, claveGasto, cruzarCompras, type LocalFudo } from './cruce
 import { leerCompras, leerDecisiones, leerFudo } from './servidor'
 import { ventasFudoDelMes } from './ventas-servidor'
 import { PV_DE_LOCAL } from './ventas'
-import { leerCoberturas, leerGuardados } from './cuentas-servidor'
-import { pagosQueCuentan } from './ordenes'
+import { leerAnticipos, leerCoberturas, leerGuardados } from './cuentas-servidor'
+import { pagosQueCuentan, repartirAnticipo } from './ordenes'
 import { cargarPlan, leerConfig, registrarAsiento, type NuevoAsiento, type RenglonAsiento } from './plan-servidor'
 import { normalizar, type FaltaRegla, type ResumenGeneracion, type TipoRegla } from './automatico'
 import { r2, type ClaveCuenta } from './plan'
@@ -311,10 +311,18 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
   try {
     const { manuales, sinTabla } = await leerGuardados(admin)
     if (!sinTabla) {
+      // De los pagos de órdenes con anticipo, qué parte va a Anticipos a proveedores
+      const anticipos = await leerAnticipos(admin)
+      const anticipoDe: Record<string, number> = {}
+      for (const [ordenId, importe] of Object.entries(anticipos)) {
+        Object.assign(anticipoDe, repartirAnticipo(manuales.filter((m) => m.tipo === 'pago' && m.orden_id === ordenId), importe))
+      }
       for (const m of manuales) {
         if (m.tipo !== 'pago') continue
         const banco = m.cuenta ? BANCO_DE[normalizar(m.cuenta)] : undefined
         if (enRango(m.fecha)) {
+          const anticipo = Math.min(anticipoDe[m.id] ?? 0, m.importe)
+          const aProveedores = Math.round((m.importe - anticipo) * 100) / 100
           let haber: RenglonAsiento['cuenta'] | null = null
           if (m.medio === 'cheque' || m.medio === 'echeq') haber = { clave: 'cheques_diferidos' }
           else if (m.medio === 'efectivo') haber = { clave: 'caja_principal' }
@@ -323,12 +331,13 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
           items.push({
             asiento: {
               fecha: m.fecha,
-              descripcion: `Pago a proveedor (CUIT ${m.cuit})${m.medio ? ` · ${m.medio}` : ''}`,
+              descripcion: `${anticipo > 0 && aProveedores < 0.005 ? 'Anticipo' : 'Pago'} a proveedor (CUIT ${m.cuit})${m.medio ? ` · ${m.medio}` : ''}`,
               origen: 'pago_proveedor',
               origen_id: m.id,
               comprobante: m.numero,
               renglones: [
-                { cuenta: { clave: 'proveedores' }, centro_costo: 'administracion', debe: m.importe, subcuenta: m.cuit },
+                ...(aProveedores > 0.005 ? [{ cuenta: { clave: 'proveedores' } as RenglonAsiento['cuenta'], centro_costo: 'administracion', debe: aProveedores, subcuenta: m.cuit }] : []),
+                ...(anticipo > 0 ? [{ cuenta: { clave: 'anticipos_proveedores' } as RenglonAsiento['cuenta'], centro_costo: 'administracion', debe: anticipo, subcuenta: m.cuit, detalle: 'Anticipo sin factura' }] : []),
                 ...(haber ? [{ cuenta: haber, centro_costo: 'administracion', haber: m.importe, detalle: m.cuenta ?? m.medio }] : []),
               ],
             },

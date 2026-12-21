@@ -96,6 +96,26 @@ export function pagosQueCuentan<T extends { fecha: string; importe: number }>(pa
   return quedan
 }
 
+/**
+ * Qué parte de cada pago de una orden es anticipo (va a «Anticipos a
+ * proveedores», no a «Proveedores»). Los pagos cubren primero las facturas y
+ * lo último, el anticipo; del más viejo al más nuevo (y por id si son del
+ * mismo día) para que siempre dé lo mismo. Devuelve id → importe de anticipo.
+ */
+export function repartirAnticipo(pagos: { id: string; fecha: string; importe: number }[], anticipo: number): Record<string, number> {
+  const orden = [...pagos].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id))
+  const total = orden.reduce((s, p) => s + p.importe, 0)
+  let facturas = Math.max(0, Math.round((total - anticipo) * 100) / 100)
+  const r: Record<string, number> = {}
+  for (const p of orden) {
+    const aFacturas = Math.min(p.importe, facturas)
+    facturas = Math.round((facturas - aFacturas) * 100) / 100
+    const ant = Math.round((p.importe - aFacturas) * 100) / 100
+    if (ant > 0.005) r[p.id] = ant
+  }
+  return r
+}
+
 /** Una factura de Fudo en una orden que no está anulada */
 export type Cobertura = { numero: number; estado: Exclude<EstadoOrden, 'anulada'>; pagadoAntes: number }
 
