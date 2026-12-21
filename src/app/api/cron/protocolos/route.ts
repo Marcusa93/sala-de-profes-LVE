@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { procesarAvisos } from '@/lib/protocolos/protocolos'
 import { borrarFotosViejas } from '@/lib/protocolos/fotos'
 import { procesarAvisosAgenda } from '@/lib/agenda/servidor'
 import { procesarChecklist } from '@/lib/turno/checklist'
+import { controladorSiToca } from '@/lib/turno/controlador'
 
 // ---------------------------------------------------------------------------
 // GET /api/cron/protocolos — cada 5 minutos (lo dispara pg_cron desde Supabase,
@@ -36,6 +37,8 @@ export async function GET(request: NextRequest) {
       console.error('[cron/protocolos] checklist', err)
       return null
     })
+    // Agente controlador: en sus horarios. Tarda minutos, así que va después de responder.
+    after(() => controladorSiToca(admin).catch((err) => console.error('[cron/protocolos] controlador', err)))
     return NextResponse.json({ ok: true, enviados, fotosBorradas, agenda, checklist })
   } catch (err) {
     console.error('[cron/protocolos]', err)

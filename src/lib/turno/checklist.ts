@@ -430,7 +430,8 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
     cont.nuevas = 0
     return cont
   }
-  const arranque = ajustes.inicio ? instanteDe(ajustes.inicio, '00:00').getTime() : 0
+  // Desde las 06:00, que es cuando empieza el día operativo («00:00» sería la medianoche siguiente).
+  const arranque = ajustes.inicio ? instanteDe(ajustes.inicio, '06:00').getTime() : 0
 
   let encargados: string[] | null = null
   const getEncargados = async () => (encargados ??= await encargadosDeTurno(admin, fecha))
@@ -475,6 +476,9 @@ export async function procesarChecklist(admin: SupabaseClient, ahora = new Date(
 
 const CLAVE_RESUMEN = 'turno_resumen_ultimo'
 
+/** Telegram recibe HTML: un «<» o «&» en una nota haría que rechace el mensaje entero. */
+const aHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/^\*(.+)\*$/gm, '<b>$1</b>')
+
 /** A las 23:55: lo que no se hizo, con el motivo, y lo que explicaron. Una vez por día. */
 export async function resumenDelDia(admin: SupabaseClient, ahora = new Date(), forzar = false): Promise<number> {
   const h = hhmm(ahora)
@@ -488,7 +492,7 @@ export async function resumenDelDia(admin: SupabaseClient, ahora = new Date(), f
   if (!texto) return 0
   const control = (await leerAcceso(admin)).editores
   await Promise.allSettled(control.map((id) => sendPushToUser(id, { title: '📋 Checklist del día', body: texto.corto, url: '/turno' })))
-  await enviarTelegram(admin, texto.largo).catch(() => null)
+  await enviarTelegram(admin, aHtml(texto.largo)).catch(() => null)
   return 1
 }
 
