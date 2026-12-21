@@ -9,6 +9,12 @@ import type { EstadoCheque, MedioPago } from './cuentas'
 //   armada → autorizada (un socio que no la armó) → pagada, o anulada.
 // Al pagarla se cargan sus pagos en la cuenta corriente del proveedor; de ahí
 // salen el control de cheques y los asientos. Este archivo no usa el servidor.
+//
+// Anticipos (Joaquín, 21/12): lo que se paga antes de que llegue la factura va
+// a «Anticipos a proveedores». Cuando la factura llega, otra orden lo aplica:
+// las facturas se pagan con ese anticipo (Proveedores a Anticipos) y con
+// plata solo lo que falte. Una factura ya emitida se puede pagar en partes, y
+// cada parte baja Proveedores.
 // ---------------------------------------------------------------------------
 
 export type EstadoOrden = 'armada' | 'autorizada' | 'pagada' | 'anulada'
@@ -53,7 +59,12 @@ export type Orden = {
   cuit: string
   proveedor: string
   fecha: string
+  /** Lo que suman sus renglones (facturas y anticipo dado) */
   total: number
+  /** Lo que se paga con el anticipo a favor del proveedor (sin plata) */
+  anticipoAplicado: number
+  /** Fecha del asiento que aplica el anticipo (cuando se pagó) */
+  anticipoAplicadoEl: string | null
   estado: EstadoOrden
   nota: string | null
   armo: { id: string | null; nombre: string | null; at: string }
@@ -63,6 +74,9 @@ export type Orden = {
   lineas: LineaOrden[]
   pagos: PagoOrden[]
 }
+
+/** Lo que sale con plata: el total menos el anticipo aplicado */
+export const aPagar = (o: Pick<Orden, 'total' | 'anticipoAplicado'>) => Math.round((o.total - o.anticipoAplicado) * 100) / 100
 
 /** Lo que puede hacer quien mira la orden */
 export type PermisosOrden = { autorizar: boolean; anular: boolean; pagar: boolean; deshacer: boolean }
@@ -79,19 +93,30 @@ export function permisosOrden(o: Pick<Orden, 'estado' | 'armo'>, quien: { userId
 }
 
 /**
- * De los pagos que Fudo tiene de una factura pagada con orden de pago, los que
- * cuentan: los que ya estaban al armar la orden. Los que se cargaron después
- * en Fudo (cambiar la «Cta. Cte.» por el pago real) son el mismo pago de la
- * orden: si se contaran, se pagaría dos veces. Se toman del más viejo al más
- * nuevo hasta llegar a lo que ya estaba pagado.
+ * De los pagos que Fudo tiene de una factura que se pagó (toda o en parte) con
+ * órdenes de pago, los que cuentan. Del más viejo al más nuevo: los primeros
+ * `pagadoAntes` son los que ya estaban al armar la primera orden y cuentan;
+ * los `conOrden` que siguen son el mismo pago de las órdenes, cargado después
+ * en Fudo (cambiar la «Cta. Cte.» por el pago real): si se contaran, se pagaría
+ * dos veces; lo que pase de ahí se pagó por otro lado y cuenta. Un pago que
+ * queda partido vuelve con el importe que cuenta.
  */
-export function pagosQueCuentan<T extends { fecha: string; importe: number }>(pagos: T[], pagadoAntes: number): T[] {
-  let acumulado = 0
+export function pagosQueCuentan<T extends { fecha: string; importe: number }>(pagos: T[], pagadoAntes: number, conOrden = Number.POSITIVE_INFINITY): T[] {
+  let antes = Math.max(0, pagadoAntes)
+  let saltar = Math.max(0, conOrden)
   const quedan: T[] = []
   for (const p of [...pagos].sort((a, b) => a.fecha.localeCompare(b.fecha))) {
-    if (acumulado + p.importe > pagadoAntes + 0.01) continue
-    acumulado += p.importe
-    quedan.push(p)
+    let resto = p.importe
+    const ya = Math.min(resto, antes)
+    antes -= ya
+    resto -= ya
+    const repetido = Math.min(resto, saltar)
+    saltar -= repetido
+    resto -= repetido
+    // Un centavo de diferencia con lo de la orden es el mismo pago
+    if (repetido > 0 && resto < 0.015) resto = 0
+    const cuenta = Math.round((ya + resto) * 100) / 100
+    if (cuenta > 0.005) quedan.push(Math.abs(cuenta - p.importe) < 0.005 ? p : { ...p, importe: cuenta })
   }
   return quedan
 }
@@ -116,8 +141,32 @@ export function repartirAnticipo(pagos: { id: string; fecha: string; importe: nu
   return r
 }
 
-/** Una factura de Fudo en una orden que no está anulada */
-export type Cobertura = { numero: number; estado: Exclude<EstadoOrden, 'anulada'>; pagadoAntes: number }
+/** Una factura de Fudo en órdenes que no están anuladas */
+export type Cobertura = {
+  /** Sus órdenes, de la más vieja a la más nueva, con lo que paga cada una */
+  ordenes: { numero: number; estado: Exclude<EstadoOrden, 'anulada'>; importe: number }[]
+  /** Lo que Fudo ya tenía pagado al armar la primera */
+  pagadoAntes: number
+}
+
+/** Lo que ya pagaron las órdenes pagadas */
+export const pagadoConOrden = (c: Cobertura) => Math.round(c.ordenes.reduce((s, o) => s + (o.estado === 'pagada' ? o.importe : 0), 0) * 100) / 100
+/** Lo que tienen todas las órdenes (pagadas y por pagar) */
+export const enOrdenes = (c: Cobertura) => Math.round(c.ordenes.reduce((s, o) => s + o.importe, 0) * 100) / 100
+
+/**
+ * Cuánto está pagado y cuánto se puede poner en una orden nueva de una factura
+ * de Fudo. Lo que Fudo sumó después de la primera orden y lo de las órdenes
+ * son el mismo pago (se toma el mayor), no dos.
+ */
+export function estadoFactura(total: number, pagadoFudo: number, c: Cobertura | undefined): { pagado: number; pendiente: number; despues: number } {
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  if (!c) return { pagado: r2(pagadoFudo), pendiente: r2(Math.max(0, total - pagadoFudo)), despues: 0 }
+  const antes = Math.min(c.pagadoAntes, pagadoFudo)
+  const despues = r2(pagadoFudo - antes)
+  const pagado = r2(antes + Math.max(pagadoConOrden(c), despues))
+  return { pagado, pendiente: r2(Math.max(0, total - antes - Math.max(enOrdenes(c), despues))), despues }
+}
 
 /** Una factura que se puede poner en una orden */
 export type FacturaParaPagar = {
@@ -126,12 +175,14 @@ export type FacturaParaPagar = {
   fecha: string
   detalle: string
   total: number
-  /** Lo que ya tiene pagado (Fudo) */
+  /** Lo que ya tiene pagado (Fudo y órdenes pagadas) */
   pagado: number
-  /** Lo que falta pagar */
+  /** Lo que se puede poner en una orden nueva (lo que falta, menos lo que ya está en otras) */
   pendiente: number
-  /** Ya está en una orden: no se puede poner en otra */
-  enOrden: { numero: number; estado: EstadoOrden } | null
+  /** Lo que Fudo tiene pagado hoy (se guarda en la orden para no contar dos veces) */
+  pagadoFudo: number
+  /** Está en una orden sin pagar (si es por todo lo que falta, no se puede poner en otra) */
+  enOrden: { numero: number; estado: EstadoOrden; importe: number } | null
 }
 
 export type ProveedorParaPagar = { cuit: string; nombre: string; saldo: number; sinPagar: number; enCuentaCorriente: boolean }
@@ -157,4 +208,12 @@ export type OrdenRespuesta = {
 export type ParaArmarRespuesta = { disponible: true; proveedores: ProveedorParaPagar[]; conocidos: { cuit: string; nombre: string }[]; fudoError: string | null }
 
 /** GET /api/contable/ordenes?armar=1&cuit= */
-export type FacturasRespuesta = { disponible: true; proveedor: ProveedorParaPagar; facturas: FacturaParaPagar[]; fudoError: string | null; hoy: string }
+export type FacturasRespuesta = {
+  disponible: true
+  proveedor: ProveedorParaPagar
+  facturas: FacturaParaPagar[]
+  /** Anticipo a favor que se puede aplicar (lo dado en órdenes pagadas menos lo ya aplicado o reservado) */
+  anticipo: number
+  fudoError: string | null
+  hoy: string
+}

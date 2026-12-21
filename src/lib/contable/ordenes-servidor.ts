@@ -5,7 +5,7 @@ import { NOMBRE_LOCAL } from './cruce'
 import { MEDIOS, esCheque, type MedioPago } from './cuentas'
 import { armarCuentasCorrientes, armarDetalleCuenta } from './cuentas-servidor'
 import {
-  permisosOrden,
+  aPagar, permisosOrden,
   type EstadoOrden, type FacturaParaPagar, type FacturasRespuesta, type LineaOrden, type Orden, type OrdenRespuesta,
   type OrdenesRespuesta, type PagoOrden, type ParaArmarRespuesta, type ProveedorParaPagar,
 } from './ordenes'
@@ -20,6 +20,8 @@ import {
 // ---------------------------------------------------------------------------
 
 export const MENSAJE_FALTA_ORDENES = 'Falta correr la migración 20270104_contable_ordenes_pago.sql en la base de Santa Fe. Hasta entonces no se pueden armar órdenes de pago.'
+/** Sin la migración 20270105 no se puede aplicar un anticipo ni pagar una factura en partes */
+const MENSAJE_FALTA_ANTICIPO = 'Falta correr la migración 20270105_contable_ordenes_anticipo.sql en la base de Santa Fe para aplicar anticipos y pagar facturas en partes.'
 
 /** Un error que la persona puede entender y resolver */
 export class ErrorOrden extends Error {}
@@ -38,6 +40,8 @@ const DIAS_FACTURAS_ARCA = 180
 
 type FilaOrden = {
   id: string; numero: number; cuit: string; fecha: string; total: number; estado: EstadoOrden; nota: string | null
+  /** Sin la migración 20270105 no vienen */
+  anticipo_aplicado?: number | null; anticipo_aplicado_el?: string | null
   creado_por: string | null; created_at: string; autorizado_por: string | null; autorizado_at: string | null
   pagado_por: string | null; pagado_at: string | null; anulado_por: string | null; anulado_at: string | null; anulado_motivo: string | null
   contable_orden_lineas: { tipo: LineaOrden['tipo']; ref: string | null; fecha: string | null; detalle: string; total: number | null; pagado_antes: number; importe: number; id: number }[]
@@ -80,6 +84,8 @@ async function armarOrdenes(admin: SupabaseClient, filas: FilaOrden[]): Promise<
     proveedor: proveedor.get(f.cuit) ?? f.cuit,
     fecha: String(f.fecha).slice(0, 10),
     total: Number(f.total),
+    anticipoAplicado: Number(f.anticipo_aplicado ?? 0),
+    anticipoAplicadoEl: f.anticipo_aplicado_el ? String(f.anticipo_aplicado_el).slice(0, 10) : null,
     estado: f.estado,
     nota: f.nota,
     armo: { id: f.creado_por, nombre: n(f.creado_por), at: f.created_at },
@@ -126,9 +132,10 @@ export async function leerOrden(admin: SupabaseClient, id: string, quien: Quien)
     const d = await armarDetalleCuenta(admin, orden.cuit)
     fudoError = d?.fudoError ?? null
     const enOrden = d?.cuenta.fudoEnOrden ?? {}
+    // Fudo suma más pagos de los que explican las órdenes ya pagadas
     fudoYaPagadas = deFudo.filter((l) => {
       const f = enOrden[l.ref!]
-      return f && (f.pagado > l.pagadoAntes + 0.01 || !f.sinPagar)
+      return f && (f.despues > f.conOrden + 0.01 || !f.sinPagar)
     }).map((l) => l.detalle)
   }
   return { disponible: true, orden: { ...orden, permisos: permisosOrden(orden, quien) }, fudoYaPagadas, fudoError }
@@ -142,28 +149,51 @@ export async function proveedoresParaPagar(admin: SupabaseClient): Promise<ParaA
   return { disponible: true, proveedores, conocidos: r.conocidos, fudoError: r.fudoError }
 }
 
-/** Facturas de ARCA en órdenes no anuladas: id → orden */
-async function arcaEnOrden(admin: SupabaseClient): Promise<Map<string, { numero: number; estado: EstadoOrden }>> {
-  type Fila = { ref: string; contable_ordenes_pago: { numero: number; estado: EstadoOrden } }
+/** Facturas de ARCA en órdenes no anuladas: id → lo que tienen las órdenes, lo pagado y la orden sin pagar */
+async function arcaEnOrden(admin: SupabaseClient): Promise<Map<string, { enOrdenes: number; pagado: number; abierta: { numero: number; estado: EstadoOrden; importe: number } | null }>> {
+  type Fila = { ref: string; importe: number; contable_ordenes_pago: { numero: number; estado: EstadoOrden } }
   const { data, error } = await admin
     .from('contable_orden_lineas')
-    .select('ref, contable_ordenes_pago!inner(numero, estado)')
+    .select('ref, importe, contable_ordenes_pago!inner(numero, estado)')
     .eq('tipo', 'arca')
     .neq('contable_ordenes_pago.estado', 'anulada')
+    .order('id')
     .limit(20000)
   if (error) throw error
-  return new Map(((data ?? []) as unknown as Fila[]).map((f) => [f.ref, { numero: Number(f.contable_ordenes_pago.numero), estado: f.contable_ordenes_pago.estado }]))
+  const r = new Map<string, { enOrdenes: number; pagado: number; abierta: { numero: number; estado: EstadoOrden; importe: number } | null }>()
+  for (const f of (data ?? []) as unknown as Fila[]) {
+    const x = r.get(f.ref) ?? { enOrdenes: 0, pagado: 0, abierta: null }
+    const o = f.contable_ordenes_pago
+    x.enOrdenes = r2(x.enOrdenes + Number(f.importe))
+    if (o.estado === 'pagada') x.pagado = r2(x.pagado + Number(f.importe))
+    else x.abierta ??= { numero: Number(o.numero), estado: o.estado, importe: Number(f.importe) }
+    r.set(f.ref, x)
+  }
+  return r
+}
+
+/** Anticipo a favor del proveedor que se puede aplicar (null: falta la migración 20270105) */
+async function anticipoDisponible(admin: SupabaseClient, cuit: string): Promise<number | null> {
+  const { data, error } = await admin.rpc('contable_anticipo_disponible', { p_cuit: cuit, p_solo_pagadas: false })
+  if (error) {
+    if (['PGRST202', '42883'].includes(error.code ?? '')) return null
+    throw error
+  }
+  return Math.max(0, r2(Number(data ?? 0)))
 }
 
 /** Las facturas de un proveedor que se pueden pagar, con lo que falta de cada una */
 export async function facturasParaPagar(admin: SupabaseClient, cuit: string, hoy: string): Promise<FacturasRespuesta | null> {
-  const [d, arca] = await Promise.all([armarDetalleCuenta(admin, cuit), arcaEnOrden(admin)])
+  const [d, arca, anticipo] = await Promise.all([armarDetalleCuenta(admin, cuit), arcaEnOrden(admin), anticipoDisponible(admin, cuit)])
   if (!d) return null
   const c = d.cuenta
   const facturas: FacturaParaPagar[] = []
-  // Las de Fudo: las que Fudo tiene en cuenta corriente sin pagar
+  // Las de Fudo: las que Fudo tiene en cuenta corriente sin pagar (lo que
+  // falta, menos lo que ya está en órdenes sin pagar)
   for (const g of c.gastosSinPagar) {
     const pagado = r2(g.pagado ?? 0)
+    const pendiente = r2(g.pendiente ?? g.total - pagado)
+    if (pendiente <= 0.009 && !g.orden) continue
     facturas.push({
       tipo: 'fudo',
       ref: `${g.local}:${g.id}`,
@@ -171,7 +201,8 @@ export async function facturasParaPagar(admin: SupabaseClient, cuit: string, hoy
       detalle: `Fudo ${NOMBRE_LOCAL[g.local]} #${g.id}${g.numero ? ` · factura ${g.numero}` : ''}`,
       total: g.total,
       pagado,
-      pendiente: r2(g.total - pagado),
+      pendiente,
+      pagadoFudo: r2(g.pagadoFudo ?? pagado),
       enOrden: g.orden ?? null,
     })
   }
@@ -181,9 +212,10 @@ export async function facturasParaPagar(admin: SupabaseClient, cuit: string, hoy
     for (const m of c.movimientos) {
       if ((m.tipo !== 'factura' && m.tipo !== 'nota_debito') || m.fecha < desde) continue
       const ref = m.clave.replace(/^arca:/, '')
-      const o = arca.get(ref) ?? null
-      if (o?.estado === 'pagada') continue
-      facturas.push({ tipo: 'arca', ref, fecha: m.fecha, detalle: m.detalle, total: m.debe, pagado: 0, pendiente: m.debe, enOrden: o })
+      const o = arca.get(ref)
+      const pendiente = r2(Math.max(0, m.debe - (o?.enOrdenes ?? 0)))
+      if (pendiente <= 0.009 && !o?.abierta) continue
+      facturas.push({ tipo: 'arca', ref, fecha: m.fecha, detalle: m.detalle, total: m.debe, pagado: o?.pagado ?? 0, pendiente, pagadoFudo: 0, enOrden: o?.abierta ?? null })
     }
   }
   facturas.sort((a, b) => a.fecha.localeCompare(b.fecha))
@@ -191,6 +223,7 @@ export async function facturasParaPagar(admin: SupabaseClient, cuit: string, hoy
     disponible: true,
     proveedor: { cuit: c.cuit, nombre: c.nombre, saldo: c.saldo, sinPagar: c.sinPagarFudo.total, enCuentaCorriente: c.guardado && c.enCuentaCorriente },
     facturas,
+    anticipo: anticipo ?? 0,
     fudoError: d.fudoError,
     hoy,
   }
@@ -209,7 +242,7 @@ function avisar(ids: string[], titulo: string, texto: string, id: string) {
 export async function armarOrden(
   admin: SupabaseClient,
   quien: Quien,
-  p: { cuit: string; fecha: string; nota: string | null; facturas: { ref: string; importe: number }[]; aCuenta: number; hoy: string },
+  p: { cuit: string; fecha: string; nota: string | null; facturas: { ref: string; importe: number }[]; aCuenta: number; anticipoAplicado: number; hoy: string },
 ): Promise<{ id: string; numero: number; descripcion: string }> {
   const datos = await facturasParaPagar(admin, p.cuit, p.hoy)
   if (!datos) throw new ErrorOrden('No se encontró ese proveedor')
@@ -221,27 +254,40 @@ export async function armarOrden(
     const f = porRef.get(x.ref)
     if (!f || vistas.has(x.ref)) throw new ErrorOrden('Una de las facturas ya no está para pagar: volvé a cargar la pantalla')
     vistas.add(x.ref)
-    if (f.enOrden) throw new ErrorOrden(`${f.detalle} ya está en la orden de pago N° ${f.enOrden.numero}`)
-    // Cada factura se paga entera (una parte va como pago a cuenta): así después no queda medio en una orden
-    if (Math.abs(x.importe - f.pendiente) > 0.01) throw new ErrorOrden(`Cambió lo que falta pagar de ${f.detalle} (ahora ${pesos(f.pendiente)}): volvé a cargar la pantalla`)
-    if (f.pendiente <= 0.009) throw new ErrorOrden(`${f.detalle} ya está pagada en Fudo`)
-    lineas.push({ tipo: f.tipo, ref: f.ref, fecha: f.fecha, detalle: f.detalle, total: f.total, pagadoAntes: f.pagado, importe: f.pendiente })
+    // Se puede pagar una parte: baja Proveedores (Joaquín, 21/12). Lo que falta
+    // ya descuenta lo que está en otras órdenes
+    if (f.pendiente <= 0.009) throw new ErrorOrden(f.enOrden ? `${f.detalle} ya está entera en la orden de pago N° ${f.enOrden.numero}` : `${f.detalle} ya está pagada`)
+    const importe = r2(x.importe)
+    if (!(importe > 0)) throw new ErrorOrden(`Poné cuánto se paga de ${f.detalle}`)
+    if (importe > f.pendiente + 0.01) throw new ErrorOrden(`De ${f.detalle} se pueden pagar hasta ${pesos(f.pendiente)}`)
+    lineas.push({ tipo: f.tipo, ref: f.ref, fecha: f.fecha, detalle: f.detalle, total: f.total, pagadoAntes: f.pagadoFudo, importe: Math.min(importe, f.pendiente) })
   }
-  if (p.aCuenta > 0) lineas.push({ tipo: 'a_cuenta', ref: null, fecha: null, detalle: 'Anticipo (sin factura todavía)', total: null, pagadoAntes: 0, importe: p.aCuenta })
-  if (!lineas.length) throw new ErrorOrden('Elegí al menos una factura o poné un importe a cuenta')
+  if (p.aCuenta > 0) lineas.push({ tipo: 'a_cuenta', ref: null, fecha: null, detalle: 'Anticipo (sin factura todavía)', total: null, pagadoAntes: 0, importe: r2(p.aCuenta) })
+  if (!lineas.length) throw new ErrorOrden('Elegí al menos una factura o poné un anticipo')
+  const deFacturas = r2(lineas.reduce((s, l) => s + (l.tipo === 'a_cuenta' ? 0 : l.importe), 0))
+  const anticipo = r2(p.anticipoAplicado)
+  if (anticipo > 0) {
+    if (p.aCuenta > 0) throw new ErrorOrden('Una orden no puede dar un anticipo y aplicar otro a la vez')
+    if (anticipo > deFacturas + 0.005) throw new ErrorOrden(`El anticipo aplicado no puede ser más que las facturas (${pesos(deFacturas)})`)
+    const disponible = await anticipoDisponible(admin, p.cuit)
+    if (disponible == null) throw new ErrorOrden(MENSAJE_FALTA_ANTICIPO)
+    if (anticipo > disponible + 0.005) throw new ErrorOrden(`El anticipo a favor de ${datos.proveedor.nombre} es de ${pesos(disponible)}`)
+  }
 
   const { data, error } = await admin.rpc('contable_armar_orden', {
     p: {
-      cuit: p.cuit, nombre: datos.proveedor.nombre, fecha: p.fecha, nota: p.nota, usuario: quien.userId,
+      cuit: p.cuit, nombre: datos.proveedor.nombre, fecha: p.fecha, nota: p.nota, usuario: quien.userId, anticipo_aplicado: anticipo,
       lineas: lineas.map((l) => ({ tipo: l.tipo, ref: l.ref, fecha: l.fecha, detalle: l.detalle, total: l.total, pagado_antes: l.pagadoAntes, importe: l.importe })),
     },
   })
   if (error) throw error.code === '22023' ? new ErrorOrden(error.message) : error
   const r = data as { id: string; numero: number }
   const total = r2(lineas.reduce((s, l) => s + l.importe, 0))
+  const conPlata = r2(total - anticipo)
+  const cuanto = anticipo > 0 ? `${pesos(conPlata)} (y ${pesos(anticipo)} con el anticipo a favor)` : pesos(total)
   const otros = (await socios(admin)).filter((u) => u !== quien.userId)
-  avisar(otros, `Orden de pago N° ${r.numero} para autorizar`, `${quien.nombre ?? 'Alguien'} armó una orden a ${datos.proveedor.nombre} por ${pesos(total)}`, r.id)
-  return { id: r.id, numero: Number(r.numero), descripcion: `Armó la orden de pago N° ${r.numero} a ${datos.proveedor.nombre} (${p.cuit}) por ${pesos(total)}, ${lineas.length} ${lineas.length === 1 ? 'renglón' : 'renglones'}` }
+  avisar(otros, `Orden de pago N° ${r.numero} para autorizar`, `${quien.nombre ?? 'Alguien'} armó una orden a ${datos.proveedor.nombre} por ${cuanto}`, r.id)
+  return { id: r.id, numero: Number(r.numero), descripcion: `Armó la orden de pago N° ${r.numero} a ${datos.proveedor.nombre} (${p.cuit}) por ${cuanto}, ${lineas.length} ${lineas.length === 1 ? 'renglón' : 'renglones'}` }
 }
 
 async function ordenPara(admin: SupabaseClient, id: string, quien: Quien) {
@@ -261,7 +307,7 @@ export async function autorizarOrden(admin: SupabaseClient, quien: Quien, id: st
   if (error) throw error
   if (!data?.length) throw new ErrorOrden('Alguien la cambió recién: volvé a cargar la pantalla')
   if (o.armo.id) avisar([o.armo.id], `Orden de pago N° ${o.numero} autorizada`, `${quien.nombre ?? 'Un socio'} autorizó la orden a ${o.proveedor}: ya se puede pagar`, id)
-  return `Autorizó la orden de pago N° ${o.numero} a ${o.proveedor} por ${pesos(o.total)}`
+  return `Autorizó la orden de pago N° ${o.numero} a ${o.proveedor} por ${pesos(aPagar(o))}${o.anticipoAplicado > 0 ? ` (y ${pesos(o.anticipoAplicado)} con el anticipo)` : ''}`
 }
 
 export async function anularOrden(admin: SupabaseClient, quien: Quien, id: string, motivo: string | null): Promise<string> {
@@ -280,10 +326,12 @@ export type PagoNuevo = { fecha: string; importe: number; medio: string; cuenta:
 /** Los medios con que se paga una orden: todos llevan a una cuenta (caja, banco o cheques) */
 export const MEDIOS_ORDEN: MedioPago[] = ['transferencia', 'cheque', 'echeq', 'efectivo']
 
-export async function pagarOrden(admin: SupabaseClient, quien: Quien, id: string, pagos: PagoNuevo[], hoy: string): Promise<string> {
+export async function pagarOrden(admin: SupabaseClient, quien: Quien, id: string, pagos: PagoNuevo[], hoy: string, fechaAnticipo: string | null = null): Promise<string> {
   const { o, permisos } = await ordenPara(admin, id, quien)
   if (!permisos.pagar) throw new ErrorOrden(o.estado === 'armada' ? 'Primero la tiene que autorizar un socio' : `La orden N° ${o.numero} ya está ${o.estado}`)
-  if (!pagos.length) throw new ErrorOrden('Cargá con qué se pagó')
+  const conPlata = aPagar(o)
+  if (conPlata > 0 && !pagos.length) throw new ErrorOrden('Cargá con qué se pagó')
+  if (conPlata <= 0 && pagos.length) throw new ErrorOrden('Esta orden se paga toda con el anticipo: no lleva pagos')
   const { data: prov, error: e0 } = await admin.from('contable_proveedores').select('saldo_al').eq('cuit', o.cuit).maybeSingle()
   if (e0) throw e0
   const saldoAl = String((prov as { saldo_al?: string } | null)?.saldo_al ?? '2026-11-30').slice(0, 10)
@@ -303,7 +351,10 @@ export async function pagarOrden(admin: SupabaseClient, quien: Quien, id: string
     }
   }
   const suma = r2(pagos.reduce((s, x) => s + x.importe, 0))
-  if (Math.abs(suma - o.total) > 0.005) throw new ErrorOrden(`Los pagos suman ${pesos(suma)} y la orden es por ${pesos(o.total)}`)
+  if (Math.abs(suma - conPlata) > 0.005) throw new ErrorOrden(`Los pagos suman ${pesos(suma)} y hay que pagar ${pesos(conPlata)}`)
+  // El anticipo se aplica el día del último pago, o el que se elija si no hay pagos
+  const fechaAplica = o.anticipoAplicado > 0 ? (pagos.length ? pagos.map((x) => x.fecha).sort().at(-1)! : fechaAnticipo ?? hoy) : null
+  if (fechaAplica && (fechaAplica > hoy || fechaAplica <= saldoAl)) throw new ErrorOrden(`El anticipo se aplica entre el ${fechaAR(sumarDias(saldoAl, 1))} y hoy`)
   if (cheques.length) {
     // El mismo número del mismo banco no puede estar dos veces (salvo que uno se haya anulado)
     const { data: otros, error } = await admin.from('contable_movimientos').select('numero, cuenta, cheque_estado').in('medio', ['cheque', 'echeq'])
@@ -320,7 +371,7 @@ export async function pagarOrden(admin: SupabaseClient, quien: Quien, id: string
   }
   const { error } = await admin.rpc('contable_pagar_orden', {
     p: {
-      id, usuario: quien.userId,
+      id, usuario: quien.userId, fecha_anticipo: fechaAplica,
       pagos: pagos.map((x) => ({
         fecha: x.fecha, importe: x.importe, medio: x.medio, cuenta: x.medio === 'efectivo' ? null : x.cuenta, numero: x.numero,
         fecha_cobro: esCheque(x.medio) ? x.fechaCobro ?? x.fecha : null, nota: x.nota,
@@ -328,7 +379,10 @@ export async function pagarOrden(admin: SupabaseClient, quien: Quien, id: string
     },
   })
   if (error) throw error.code === '22023' ? new ErrorOrden(error.message) : error
-  const medios = pagos.map((x) => `${MEDIOS[x.medio as MedioPago]}${x.cuenta && x.medio !== 'efectivo' ? ` ${x.cuenta}` : ''}${x.numero ? ` N° ${x.numero}` : ''} ${pesos(x.importe)}`).join(', ')
+  const medios = [
+    ...(o.anticipoAplicado > 0 ? [`anticipo aplicado ${pesos(o.anticipoAplicado)}`] : []),
+    ...pagos.map((x) => `${MEDIOS[x.medio as MedioPago]}${x.cuenta && x.medio !== 'efectivo' ? ` ${x.cuenta}` : ''}${x.numero ? ` N° ${x.numero}` : ''} ${pesos(x.importe)}`),
+  ].join(', ')
   return `Pagó la orden de pago N° ${o.numero} a ${o.proveedor}: ${medios}`
 }
 
@@ -337,5 +391,5 @@ export async function deshacerPagoOrden(admin: SupabaseClient, quien: Quien, id:
   if (!permisos.deshacer) throw new ErrorOrden(o.estado !== 'pagada' ? 'Esa orden no está pagada' : 'El pago lo deshace un socio o el contador')
   const { error } = await admin.rpc('contable_deshacer_pago_orden', { p_id: id })
   if (error) throw error.code === '22023' ? new ErrorOrden(error.message) : error
-  return `Deshizo el pago de la orden N° ${o.numero} a ${o.proveedor} (${pesos(o.total)}): vuelve a estar para pagar`
+  return `Deshizo el pago de la orden N° ${o.numero} a ${o.proveedor} (${pesos(aPagar(o))}${o.anticipoAplicado > 0 ? ` y ${pesos(o.anticipoAplicado)} de anticipo aplicado` : ''}): vuelve a estar para pagar`
 }

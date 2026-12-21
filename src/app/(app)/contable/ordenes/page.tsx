@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import { ChevronRight, Plus, ReceiptText } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { NoDisponible } from '@/lib/contable/plan'
-import { ESTADOS_ORDEN, type EstadoOrden, type OrdenesRespuesta } from '@/lib/contable/ordenes'
+import { ESTADOS_ORDEN, aPagar, type EstadoOrden, type OrdenesRespuesta } from '@/lib/contable/ordenes'
 import { TARJETA, fechaCorta, fetcherIva, pesos } from '../../iva/_components/formato'
 import { Ayuda, Encabezado, Estado } from '../contabilidad/_components/comun'
 import { COLOR_ESTADO } from './_components/estado'
@@ -40,7 +40,7 @@ export default function OrdenesPage() {
       </Link>
       {grupos.map((g) => {
         const lista = d.ordenes.filter((o) => g.estados.includes(o.estado))
-        const total = lista.reduce((s, o) => s + (o.estado === 'anulada' ? 0 : o.total), 0)
+        const total = lista.reduce((s, o) => s + (o.estado === 'anulada' ? 0 : aPagar(o)), 0)
         return (
           <section key={g.titulo} className="space-y-2">
             <div className="flex items-baseline justify-between gap-2 px-1">
@@ -62,7 +62,8 @@ export default function OrdenesPage() {
                         {o.permisos.autorizar && <p className="text-[11px] font-bold text-[#9a6418]">Te toca autorizarla</p>}
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className={cn('text-[13px] font-bold tabular-nums text-[#3d2c24]', o.estado === 'anulada' && 'line-through opacity-60')}>{pesos(o.total)}</p>
+                        <p className={cn('text-[13px] font-bold tabular-nums text-[#3d2c24]', o.estado === 'anulada' && 'line-through opacity-60')}>{pesos(aPagar(o))}</p>
+                        {o.anticipoAplicado > 0 && <p className="text-[10px] text-[#a39e97]">+ {pesos(o.anticipoAplicado)} de anticipo</p>}
                         <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold', COLOR_ESTADO[o.estado])}>{ESTADOS_ORDEN[o.estado]}</span>
                       </div>
                       <ChevronRight className="size-4 shrink-0 text-[#a39e97]" />

@@ -360,8 +360,8 @@ export default function CuentaProveedorPage() {
             {c.gastosSinPagar.map((g) => (
               <li key={`${g.local}:${g.id}`} className="flex items-center gap-2 text-[12px]">
                 <span className="w-10 shrink-0 tabular-nums text-[#a39e97]">{fechaCorta(g.fecha)}</span>
-                <span className="min-w-0 flex-1 truncate text-[#3d2c24]">Fudo {NOMBRE_LOCAL[g.local]} #{g.id}{g.numero ? ` · ${g.numero}` : ''}{g.orden ? ` · orden N° ${g.orden.numero} (${g.orden.estado === 'armada' ? 'para autorizar' : 'para pagar'})` : ''}</span>
-                <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">{pesos(g.total)}</span>
+                <span className="min-w-0 flex-1 truncate text-[#3d2c24]">Fudo {NOMBRE_LOCAL[g.local]} #{g.id}{g.numero ? ` · ${g.numero}` : ''}{g.orden ? ` · orden N° ${g.orden.numero} (${g.orden.estado === 'armada' ? 'para autorizar' : 'para pagar'})` : ''}{g.debe != null && Math.abs(g.debe - g.total) > 0.009 ? ` · de ${pesos(g.total)}` : ''}</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">{pesos(g.debe ?? g.total)}</span>
               </li>
             ))}
           </ul>

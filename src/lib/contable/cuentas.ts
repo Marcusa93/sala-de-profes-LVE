@@ -1,6 +1,6 @@
 import { infoTipo, r2 } from '@/lib/iva/reglas'
 import { NOMBRE_LOCAL, nombreParecido, type CompraArca, type LocalFudo } from './cruce'
-import { pagosQueCuentan, type Cobertura, type EstadoOrden } from './ordenes'
+import { estadoFactura, pagadoConOrden, pagosQueCuentan, type Cobertura, type EstadoOrden } from './ordenes'
 
 // ---------------------------------------------------------------------------
 // Cuentas corrientes de proveedores (Joaquín, 10/12)
@@ -128,7 +128,7 @@ export type CuentaProveedor = {
   saldo: number
   ultimoMovimiento: string | null
   fudo: VinculoFudo[]
-  /** Gastos que Fudo tiene en cuenta corriente sin pagar (cualquier fecha) */
+  /** Gastos que Fudo tiene en cuenta corriente sin pagar (cualquier fecha): lo que falta de cada uno */
   sinPagarFudo: { cantidad: number; total: number }
   /** Pagados con orden de pago que Fudo sigue teniendo en cuenta corriente (no suman arriba) */
   pagadasConOrden: { cantidad: number; total: number }
@@ -140,10 +140,16 @@ export type GastoSinPagar = {
   fecha: string
   numero: string | null
   total: number
-  /** Lo que Fudo ya tiene pagado (pagos reales, sin la «Cta. Cte.») */
+  /** Lo que ya está pagado: pagos reales de Fudo (sin la «Cta. Cte.») y órdenes de pago pagadas */
   pagado?: number
-  /** Está en una orden de pago */
-  orden?: { numero: number; estado: EstadoOrden } | null
+  /** Lo que se le debe de este gasto */
+  debe?: number
+  /** Lo que Fudo tiene pagado hoy (todos sus pagos reales) */
+  pagadoFudo?: number
+  /** Lo que se puede poner en una orden nueva (lo que se debe menos lo que ya está en órdenes sin pagar) */
+  pendiente?: number
+  /** Está en una orden de pago sin pagar */
+  orden?: { numero: number; estado: EstadoOrden; importe: number } | null
 }
 
 /** Un gasto de Fudo que al día del saldo inicial estaba sin pagar (o pagado en parte) */
@@ -161,8 +167,8 @@ export type DetalleCuenta = CuentaProveedor & {
   arcaSinFudo: ArcaSinFudo[]
   /** Proveedores de Fudo que se pueden unir a este CUIT (los parecidos primero) */
   fudoParaVincular: { clave: string; local: LocalFudo; nombre: string; parecido: boolean }[]
-  /** Gastos de Fudo que están en una orden de pago: lo que Fudo tiene pagado hoy (todos sus pagos) y si sigue en cuenta corriente */
-  fudoEnOrden: Record<string, { pagado: number; sinPagar: boolean }>
+  /** Gastos de Fudo que están en órdenes de pago: lo que Fudo sumó de pagos después de la primera orden, lo que pagaron las órdenes y si sigue en cuenta corriente */
+  fudoEnOrden: Record<string, { despues: number; conOrden: number; sinPagar: boolean }>
 }
 
 const claveProveedor = (g: Pick<GastoConPagos, 'local' | 'proveedorId'>) => (g.proveedorId ? `${g.local}:${g.proveedorId}` : null)
@@ -250,7 +256,7 @@ export function armarCuentas(p: {
 
   const sinPagar = new Map<string, GastoSinPagar[]>()
   const conOrden = new Map<string, GastoSinPagar[]>()
-  const enOrden = new Map<string, Record<string, { pagado: number; sinPagar: boolean }>>()
+  const enOrden = new Map<string, Record<string, { despues: number; conOrden: number; sinPagar: boolean }>>()
   const alCorte = new Map<string, PendienteAlCorte[]>()
   const dm0 = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`
   for (const gasto of p.gastos) {
@@ -258,13 +264,19 @@ export function armarCuentas(p: {
     if (!cuit) continue
     const cob = p.coberturas?.[claveGasto(gasto)]
     const pagadoFudo = r2(gasto.pagos.reduce((s2, x) => s2 + x.importe, 0))
-    if (cob) enOrden.set(cuit, { ...(enOrden.get(cuit) ?? {}), [claveGasto(gasto)]: { pagado: pagadoFudo, sinPagar: gasto.sinPagar } })
-    // Pagada con orden: los pagos que Fudo sume después son el de la orden
-    const g = cob?.estado === 'pagada' ? { ...gasto, pagos: pagosQueCuentan(gasto.pagos, cob.pagadoAntes) } : gasto
+    const pagadoOrden = cob ? pagadoConOrden(cob) : 0
+    const est = estadoFactura(gasto.total, pagadoFudo, cob)
+    if (cob) enOrden.set(cuit, { ...(enOrden.get(cuit) ?? {}), [claveGasto(gasto)]: { despues: est.despues, conOrden: pagadoOrden, sinPagar: gasto.sinPagar } })
+    // Pagada (toda o en parte) con órdenes: lo que Fudo sume después hasta lo
+    // que pagaron las órdenes es el mismo pago; los pagos de la orden ya están
+    // en la cuenta (los carga la orden)
+    const g = cob && pagadoOrden > 0 ? { ...gasto, pagos: pagosQueCuentan(gasto.pagos, cob.pagadoAntes, pagadoOrden) } : gasto
     const base = { local: g.local, id: g.id, fecha: g.fecha, numero: g.numero, total: g.total }
     if (g.sinPagar) {
-      const x: GastoSinPagar = { ...base, pagado: pagadoFudo, orden: cob ? { numero: cob.numero, estado: cob.estado } : null }
-      if (cob?.estado === 'pagada') conOrden.set(cuit, [...(conOrden.get(cuit) ?? []), x])
+      const abierta = cob?.ordenes.find((o) => o.estado !== 'pagada')
+      const debe = r2(Math.max(0, g.total - est.pagado))
+      const x: GastoSinPagar = { ...base, pagado: est.pagado, debe, pagadoFudo, pendiente: est.pendiente, orden: abierta ? { numero: abierta.numero, estado: abierta.estado, importe: abierta.importe } : null }
+      if (pagadoOrden > 0 && debe <= 0.009) conOrden.set(cuit, [...(conOrden.get(cuit) ?? []), x])
       else sinPagar.set(cuit, [...(sinPagar.get(cuit) ?? []), x])
     }
     const corte = saldoAl(cuit)
@@ -371,7 +383,7 @@ export function armarCuentas(p: {
         saldo: r2(saldo),
         ultimoMovimiento: movimientos.at(-1)?.fecha ?? null,
         fudo: vinculos.get(cuit) ?? [],
-        sinPagarFudo: { cantidad: sp.length, total: r2(sp.reduce((s, x) => s + x.total, 0)) },
+        sinPagarFudo: { cantidad: sp.length, total: r2(sp.reduce((s, x) => s + (x.debe ?? x.total), 0)) },
         pagadasConOrden: { cantidad: po.length, total: r2(po.reduce((s, x) => s + x.total, 0)) },
       },
       movimientos,

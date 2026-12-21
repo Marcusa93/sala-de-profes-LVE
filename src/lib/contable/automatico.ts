@@ -227,6 +227,7 @@ const ORIGEN_EN_PALABRAS: Record<string, string> = {
   venta_dia: 'Son las ventas cerradas de un día en Fudo, separadas por medio de pago. Lo cobrado entra a la caja, a tarjetas a cobrar o a PedidosYa a cobrar, y del otro lado se registra la venta. El IVA de lo facturado se separa una vez por mes.',
   factura_gasto: 'Es un gasto cargado en Fudo. Del lado del debe va lo que se compró (mercadería o un gasto, según la categoría); del lado del haber, lo que se le debe al proveedor. Si la factura está en ARCA con IVA, el IVA va aparte como crédito fiscal.',
   pago_gasto: 'Es el pago de un gasto de Fudo: baja la deuda con el proveedor y sale la plata de la caja o del banco con que se pagó.',
+  imputacion_anticipo: 'Llegó la factura de algo que se le había pagado por adelantado: la orden de pago usa ese anticipo. Baja lo que se le debe al proveedor y baja el anticipo a favor, sin que salga plata.',
   pago_proveedor: 'Es un pago a un proveedor, de una orden de pago o cargado en Cuentas corrientes: baja la deuda con el proveedor y sale del banco, de la caja principal o, si es un cheque, queda en cheques diferidos hasta que se debita. Si en la orden es un anticipo (todavía sin factura), va a Anticipos a proveedores.',
   debito_cheque: 'Se debitó un cheque emitido: deja de deberse el cheque y sale la plata del banco.',
   iva_ventas: 'Una vez por mes se separa el IVA de las ventas facturadas en ARCA: baja la venta (que se había registrado con IVA incluido) y sube la deuda de IVA.',
@@ -375,7 +376,8 @@ export const LECCIONES: Leccion[] = [
     para: 'operaciones',
     parrafos: [
       'Una orden de pago dice qué facturas de un proveedor se pagan y por cuánto. La arma una persona y la autoriza un socio que no sea el que la armó: así siempre son dos los que miran cada pago.',
-      'Para armarla se elige el proveedor y se marcan sus facturas sin pagar (las que Fudo tiene en cuenta corriente). Cada factura se paga entera. Si hay que pagarle antes de que llegue la factura, se pone un anticipo: va a Anticipos a proveedores (es plata que el proveedor nos debe en mercadería), no a Proveedores.',
+      'Para armarla se elige el proveedor y se marcan sus facturas sin pagar (las que Fudo tiene en cuenta corriente). Se puede pagar una parte de una factura: el resto queda para otra orden. Lo que se paga de una factura que ya llegó baja Proveedores.',
+      'Si hay que pagarle antes de que llegue la factura, se pone un anticipo: va a Anticipos a proveedores (es plata que el proveedor nos debe en mercadería). Cuando llega la factura, la orden que la paga usa ese anticipo a favor: baja Proveedores y baja el anticipo, y con plata se paga solo lo que falte.',
       'Cuando se paga, se carga con qué: transferencia (de qué banco), cheque o e-cheq (número y desde cuándo se cobra) o efectivo. Pueden ser varios pagos, por ejemplo dos cheques. Ahí baja la deuda, los cheques pasan al control de cheques y el asiento se arma solo.',
       'Si después en Fudo se cambia la «Cta. Cte.» por el pago real, la app no lo cuenta dos veces. La orden se puede imprimir o guardar en PDF para mandarle al proveedor.',
     ],

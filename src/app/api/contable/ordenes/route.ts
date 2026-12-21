@@ -16,11 +16,13 @@ import {
 // GET ?armar=1             a qué proveedores se les debe
 // GET ?armar=1&cuit=       las facturas de ese proveedor que se pueden pagar
 // POST, según la acción:
-//   { accion: 'armar', cuit, fecha, nota?, facturas: [{ ref, importe }], a_cuenta? }
-//     Cada factura va entera (importe = lo que falta pagar); una parte, a cuenta
+//   { accion: 'armar', cuit, fecha, nota?, facturas: [{ ref, importe }], a_cuenta?, anticipo_aplicado? }
+//     importe: hasta lo que falta de la factura; a_cuenta: anticipo (sin factura);
+//     anticipo_aplicado: lo que se paga con el anticipo a favor del proveedor
 //   { accion: 'autorizar', id }
 //   { accion: 'anular', id, motivo? }
-//   { accion: 'pagar', id, pagos: [{ fecha, importe, medio, cuenta?, numero?, fecha_cobro?, nota? }] }
+//   { accion: 'pagar', id, pagos: [{ fecha, importe, medio, cuenta?, numero?, fecha_cobro?, nota? }], fecha_anticipo? }
+//     Los pagos suman lo que queda después del anticipo aplicado (si es 0, ninguno)
 //   { accion: 'deshacer', id }
 // ---------------------------------------------------------------------------
 
@@ -94,9 +96,12 @@ export async function POST(request: Request) {
           if (!CLAVE.test(ref) || importe == null) return NextResponse.json({ error: 'Revisá el importe de cada factura' }, { status: 400 })
           facturas.push({ ref, importe })
         }
-        const aCuenta = b.a_cuenta == null || b.a_cuenta === '' || Number(b.a_cuenta) === 0 ? 0 : plata(b.a_cuenta)
-        if (aCuenta == null) return NextResponse.json({ error: 'Revisá el importe a cuenta' }, { status: 400 })
-        const r = await armarOrden(admin, quien, { cuit, fecha, nota: texto(b.nota, 300), facturas, aCuenta, hoy })
+        const cero = (v: unknown) => v == null || v === '' || Number(v) === 0
+        const aCuenta = cero(b.a_cuenta) ? 0 : plata(b.a_cuenta)
+        if (aCuenta == null) return NextResponse.json({ error: 'Revisá el importe del anticipo' }, { status: 400 })
+        const anticipoAplicado = cero(b.anticipo_aplicado) ? 0 : plata(b.anticipo_aplicado)
+        if (anticipoAplicado == null) return NextResponse.json({ error: 'Revisá el anticipo a aplicar' }, { status: 400 })
+        const r = await armarOrden(admin, quien, { cuit, fecha, nota: texto(b.nota, 300), facturas, aCuenta, anticipoAplicado, hoy })
         descripcion = r.descripcion
         respuesta = { ok: true, id: r.id, numero: r.numero }
         break
@@ -109,7 +114,9 @@ export async function POST(request: Request) {
         break
       case 'pagar': {
         const lista = Array.isArray(b.pagos) ? b.pagos : []
-        if (!lista.length || lista.length > 30) return NextResponse.json({ error: 'Cargá con qué se pagó' }, { status: 400 })
+        if (lista.length > 30) return NextResponse.json({ error: 'Son demasiados pagos' }, { status: 400 })
+        const fechaAnticipo = b.fecha_anticipo ? String(b.fecha_anticipo) : null
+        if (fechaAnticipo && !fechaValida(fechaAnticipo)) return NextResponse.json({ error: 'Revisá la fecha en que se aplica el anticipo' }, { status: 400 })
         const pagos: PagoNuevo[] = []
         for (const x of lista as Record<string, unknown>[]) {
           const fecha = String(x?.fecha ?? '')
@@ -119,7 +126,7 @@ export async function POST(request: Request) {
           if (importe == null) return NextResponse.json({ error: 'Cada pago tiene que ser mayor que 0' }, { status: 400 })
           pagos.push({ fecha, importe, medio: String(x?.medio ?? ''), cuenta: texto(x?.cuenta, 60), numero: texto(x?.numero, 60), fechaCobro, nota: texto(x?.nota, 200) })
         }
-        descripcion = await pagarOrden(admin, quien, id, pagos, hoy)
+        descripcion = await pagarOrden(admin, quien, id, pagos, hoy, fechaAnticipo)
         break
       }
       case 'deshacer':

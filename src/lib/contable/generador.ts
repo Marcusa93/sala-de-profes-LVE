@@ -7,8 +7,8 @@ import { NOMBRE_LOCAL, claveGasto, cruzarCompras, type LocalFudo } from './cruce
 import { leerCompras, leerDecisiones, leerFudo } from './servidor'
 import { ventasFudoDelMes } from './ventas-servidor'
 import { PV_DE_LOCAL } from './ventas'
-import { leerAnticipos, leerCoberturas, leerGuardados } from './cuentas-servidor'
-import { pagosQueCuentan, repartirAnticipo } from './ordenes'
+import { leerAnticipos, leerAnticiposAplicados, leerCoberturas, leerGuardados } from './cuentas-servidor'
+import { pagadoConOrden, pagosQueCuentan, repartirAnticipo } from './ordenes'
 import { cargarPlan, leerConfig, registrarAsiento, type NuevoAsiento, type RenglonAsiento } from './plan-servidor'
 import { normalizar, type FaltaRegla, type ResumenGeneracion, type TipoRegla } from './automatico'
 import { r2, type ClaveCuenta } from './plan'
@@ -26,7 +26,7 @@ import { r2, type ClaveCuenta } from './plan'
 // ---------------------------------------------------------------------------
 
 /** Orígenes que escribe este generador (los demás no se tocan) */
-export const ORIGENES_AUTOMATICOS = ['venta_dia', 'factura_gasto', 'pago_gasto', 'pago_proveedor', 'debito_cheque', 'iva_ventas', 'compra_arca'] as const
+export const ORIGENES_AUTOMATICOS = ['venta_dia', 'factura_gasto', 'pago_gasto', 'pago_proveedor', 'debito_cheque', 'imputacion_anticipo', 'iva_ventas', 'compra_arca'] as const
 
 const DIA = 86_400_000
 const sumarDias = (f: string, n: number) => new Date(Date.parse(`${f}T12:00:00Z`) + n * DIA).toISOString().slice(0, 10)
@@ -242,11 +242,13 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
           })
         }
       }
-      // Sus pagos (los de este mes, aunque el gasto sea de antes). Pagado con
-      // orden de pago: los que Fudo sume después son el de la orden, que ya
-      // tiene su asiento (pago_proveedor)
+      // Sus pagos (los de este mes, aunque el gasto sea de antes). Pagado (todo
+      // o en parte) con órdenes de pago: lo que Fudo sume después, hasta lo que
+      // pagaron las órdenes, es el mismo pago, que ya tiene su asiento
+      // (pago_proveedor o imputacion_anticipo)
       const cob = coberturas[claveGasto(g)]
-      const pagos = cob?.estado === 'pagada' ? pagosQueCuentan(conPagos.pagos, cob.pagadoAntes) : conPagos.pagos
+      const conOrden = cob ? pagadoConOrden(cob) : 0
+      const pagos = cob && conOrden > 0 ? pagosQueCuentan(conPagos.pagos, cob.pagadoAntes, conOrden) : conPagos.pagos
       for (const p of pagos) {
         if (!enRango(p.fecha) || Math.abs(p.importe) < 0.005) continue
         const c = cuentaMedio(g.local, p.medio, p.importe)
@@ -364,6 +366,25 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
       leidos.add('pago_proveedor')
       leidos.add('debito_cheque')
     }
+    // Anticipos aplicados a facturas: el anticipo se da de baja contra Proveedores
+    for (const o of await leerAnticiposAplicados(admin)) {
+      if (!enRango(o.fecha)) continue
+      items.push({
+        asiento: {
+          fecha: o.fecha,
+          descripcion: `Anticipo aplicado a facturas (CUIT ${o.cuit}) · orden de pago N° ${o.numero}`,
+          origen: 'imputacion_anticipo',
+          origen_id: o.id,
+          comprobante: `OP ${o.numero}`,
+          renglones: [
+            { cuenta: { clave: 'proveedores' }, centro_costo: 'administracion', debe: o.importe, subcuenta: o.cuit },
+            { cuenta: { clave: 'anticipos_proveedores' }, centro_costo: 'administracion', haber: o.importe, subcuenta: o.cuit, detalle: 'Anticipo aplicado' },
+          ],
+        },
+        falta: null,
+      })
+    }
+    leidos.add('imputacion_anticipo')
   } catch (err) {
     resumen.errores.push(`Cuentas corrientes: ${err instanceof Error ? err.message : 'no se pudieron leer'}`)
   }

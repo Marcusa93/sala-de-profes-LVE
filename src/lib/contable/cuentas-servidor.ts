@@ -83,10 +83,10 @@ export async function leerGuardados(admin: SupabaseClient): Promise<Guardados> {
  * Sin la migración de órdenes de pago, ninguna.
  */
 export async function leerCoberturas(admin: SupabaseClient): Promise<Record<string, Cobertura>> {
-  type Fila = { ref: string; pagado_antes: number; contable_ordenes_pago: { numero: number; estado: string } }
+  type Fila = { ref: string; pagado_antes: number; importe: number; contable_ordenes_pago: { numero: number; estado: string } }
   const { data, error } = await admin
     .from('contable_orden_lineas')
-    .select('ref, pagado_antes, contable_ordenes_pago!inner(numero, estado)')
+    .select('ref, pagado_antes, importe, contable_ordenes_pago!inner(numero, estado)')
     .eq('tipo', 'fudo')
     .neq('contable_ordenes_pago.estado', 'anulada')
     .limit(20000)
@@ -96,9 +96,32 @@ export async function leerCoberturas(admin: SupabaseClient): Promise<Record<stri
   }
   const r: Record<string, Cobertura> = {}
   for (const f of (data ?? []) as unknown as Fila[]) {
-    r[f.ref] = { numero: Number(f.contable_ordenes_pago.numero), estado: f.contable_ordenes_pago.estado as Cobertura['estado'], pagadoAntes: Number(f.pagado_antes) }
+    const c = (r[f.ref] ??= { ordenes: [], pagadoAntes: Number(f.pagado_antes) })
+    c.ordenes.push({ numero: Number(f.contable_ordenes_pago.numero), estado: f.contable_ordenes_pago.estado as Cobertura['ordenes'][number]['estado'], importe: Number(f.importe) })
+    c.pagadoAntes = Math.min(c.pagadoAntes, Number(f.pagado_antes))
   }
+  for (const c of Object.values(r)) c.ordenes.sort((x, y) => x.numero - y.numero)
   return r
+}
+
+/**
+ * Las órdenes pagadas que aplicaron un anticipo a facturas: el asiento
+ * Proveedores a Anticipos a proveedores. Sin la migración, ninguna.
+ */
+export async function leerAnticiposAplicados(admin: SupabaseClient): Promise<{ id: string; numero: number; cuit: string; importe: number; fecha: string }[]> {
+  const { data, error } = await admin
+    .from('contable_ordenes_pago')
+    .select('id, numero, cuit, anticipo_aplicado, anticipo_aplicado_el')
+    .eq('estado', 'pagada')
+    .gt('anticipo_aplicado', 0)
+    .limit(20000)
+  if (error) {
+    if (faltaTablaIva(error) || error.code === '42703') return []
+    throw error
+  }
+  return ((data ?? []) as { id: string; numero: number; cuit: string; anticipo_aplicado: number; anticipo_aplicado_el: string | null }[])
+    .filter((o) => o.anticipo_aplicado_el)
+    .map((o) => ({ id: o.id, numero: Number(o.numero), cuit: o.cuit, importe: Number(o.anticipo_aplicado), fecha: String(o.anticipo_aplicado_el).slice(0, 10) }))
 }
 
 /**

@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import type { NoDisponible } from '@/lib/contable/plan'
 import { CUENTAS_BANCO, ESTADOS_CHEQUE } from '@/lib/contable/cheques'
 import { MEDIOS, type MedioPago } from '@/lib/contable/cuentas'
-import { ESTADOS_ORDEN, type LineaOrden, type Orden, type OrdenRespuesta, type PagoOrden } from '@/lib/contable/ordenes'
+import { ESTADOS_ORDEN, aPagar, type LineaOrden, type Orden, type OrdenRespuesta, type PagoOrden } from '@/lib/contable/ordenes'
 import { BOTON, BOTON_SUAVE, INPUT, LABEL, TARJETA, aTexto, enviarIva, fechaCorta, fetcherIva, leerPlata, pesos } from '../../../iva/_components/formato'
 import { Encabezado, Estado } from '../../contabilidad/_components/comun'
 import { COLOR_ESTADO } from '../_components/estado'
@@ -34,12 +34,35 @@ const medioTexto = (p: Pick<PagoOrden, 'medio' | 'cuenta' | 'numero'>) => [p.med
 type PagoForm = { medio: MedioPago; cuenta: string; numero: string; fecha: string; cobro: string; importe: string }
 const pagoVacio = (importe: number): PagoForm => ({ medio: 'transferencia', cuenta: '', numero: '', fecha: hoy(), cobro: '', importe: importe > 0 ? aTexto(importe) : '' })
 
+/** Una orden que se paga toda con el anticipo a favor: solo se confirma el día */
+function AplicarAnticipo({ o, alListo }: { o: Orden; alListo: () => Promise<void> }) {
+  const [fecha, setFecha] = useState(hoy)
+  const [guardando, setGuardando] = useState(false)
+  async function guardar() {
+    setGuardando(true)
+    const r = await enviarIva(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'pagar', id: o.id, pagos: [], fecha_anticipo: fecha }) })
+    setGuardando(false)
+    if (!r.ok) return void toast.error(r.error)
+    toast.success('Anticipo aplicado: ya bajó la deuda de esas facturas')
+    await alListo()
+  }
+  return (
+    <section className={TARJETA}>
+      <h2 className="text-[13px] font-bold text-[#3d2c24]">Aplicar el anticipo</h2>
+      <p className="text-[12px] leading-snug text-[#7d6c64]">Esta orden se paga toda con el anticipo a favor ({pesos(o.anticipoAplicado)}): no sale plata. Al confirmarla, baja la deuda de esas facturas y baja el anticipo.</p>
+      <label className="block space-y-1"><span className={LABEL}>Se aplica el</span><input type="date" className={cn(INPUT, 'px-2 text-[13px]')} max={hoy()} value={fecha} onChange={(e) => setFecha(e.target.value)} /></label>
+      <button type="button" className={BOTON} disabled={!fecha || guardando} onClick={() => void guardar()}>{guardando ? <Loader2 className="size-4 animate-spin" /> : 'Confirmar: aplicar el anticipo'}</button>
+    </section>
+  )
+}
+
 function CargarPago({ o, alListo }: { o: Orden; alListo: () => Promise<void> }) {
-  const [pagos, setPagos] = useState<PagoForm[]>(() => [pagoVacio(o.total)])
+  const total = aPagar(o)
+  const [pagos, setPagos] = useState<PagoForm[]>(() => [pagoVacio(total)])
   const [guardando, setGuardando] = useState(false)
   const cambiar = (i: number, x: Partial<PagoForm>) => setPagos((ps) => ps.map((p, j) => (j === i ? { ...p, ...x } : p)))
   const suma = Math.round(pagos.reduce((s, p) => s + (leerPlata(p.importe) ?? 0), 0) * 100) / 100
-  const falta = Math.round((o.total - suma) * 100) / 100
+  const falta = Math.round((total - suma) * 100) / 100
   const incompleto = pagos.some((p) => !(leerPlata(p.importe) ?? 0) || !p.fecha || (p.medio !== 'efectivo' && !p.cuenta) || (esCheque(p.medio) && !p.numero.trim()))
   const listo = !incompleto && Math.abs(falta) < 0.005
 
@@ -62,6 +85,7 @@ function CargarPago({ o, alListo }: { o: Orden; alListo: () => Promise<void> }) 
   return (
     <section className={TARJETA}>
       <h2 className="text-[13px] font-bold text-[#3d2c24]">Cargar con qué se pagó</h2>
+      {o.anticipoAplicado > 0 && <p className="text-[11.5px] text-[#7d6c64]">Con plata va {pesos(total)}: el resto ({pesos(o.anticipoAplicado)}) lo paga el anticipo a favor, el día del último pago.</p>}
       {pagos.map((p, i) => (
         <div key={i} className="space-y-2 rounded-xl bg-[#faf8f5] p-2.5">
           <div className="flex items-center gap-1.5">
@@ -91,7 +115,7 @@ function CargarPago({ o, alListo }: { o: Orden; alListo: () => Promise<void> }) 
       ))}
       <button type="button" className="flex items-center gap-1 text-[12px] font-semibold text-[#006d5a]" onClick={() => setPagos((ps) => [...ps, pagoVacio(falta)])}><Plus className="size-4" /> Otro pago (por ejemplo, otro cheque)</button>
       <p className={cn('text-[12px] font-semibold tabular-nums', Math.abs(falta) < 0.005 ? 'text-[#006d5a]' : 'text-[#9a6418]')}>
-        {Math.abs(falta) < 0.005 ? `Suma ${pesos(suma)}: justo el total.` : falta > 0 ? `Faltan ${pesos(falta)} para llegar a ${pesos(o.total)}.` : `Se pasa por ${pesos(-falta)}: la orden es por ${pesos(o.total)}.`}
+        {Math.abs(falta) < 0.005 ? `Suma ${pesos(suma)}: justo lo que hay que pagar.` : falta > 0 ? `Faltan ${pesos(falta)} para llegar a ${pesos(total)}.` : `Se pasa por ${pesos(-falta)}: hay que pagar ${pesos(total)}.`}
       </p>
       <button type="button" className={BOTON} disabled={!listo || guardando} onClick={() => void guardar()}>{guardando ? <Loader2 className="size-4 animate-spin" /> : 'Guardar el pago'}</button>
       <p className="text-[11px] leading-snug text-[#7d6c64]">Baja la deuda del proveedor, los cheques pasan al control de cheques y el asiento se arma solo. Si en Fudo se cambia la «Cta. Cte.» por el pago, no se cuenta dos veces.</p>
@@ -126,13 +150,19 @@ function Imprimible({ o }: { o: Orden }) {
             <tr key={i} className="border-b border-gray-300"><td className="py-1">{l.fecha ? fechaLarga(l.fecha) : ''}</td><td className="py-1">{paraProveedor(l)}</td><td className="py-1 text-right">{pesos(l.importe)}</td></tr>
           ))}
           <tr><td /><td className="py-1 text-right font-bold">Total</td><td className="py-1 text-right font-bold">{pesos(o.total)}</td></tr>
+          {o.anticipoAplicado > 0 && (
+            <>
+              <tr><td /><td className="py-1 text-right">Anticipo aplicado</td><td className="py-1 text-right">−{pesos(o.anticipoAplicado)}</td></tr>
+              <tr><td /><td className="py-1 text-right font-bold">Neto a pagar</td><td className="py-1 text-right font-bold">{pesos(aPagar(o))}</td></tr>
+            </>
+          )}
         </tbody>
       </table>
       <div className="pt-4">
         <p className="font-bold">Forma de pago</p>
         {o.pagos.length ? (
           o.pagos.map((p) => <p key={p.id}>{medioTexto(p)} · {fechaLarga(p.fecha)}{p.fechaCobro && p.fechaCobro !== p.fecha ? ` (se cobra desde el ${fechaLarga(p.fechaCobro)})` : ''} · {pesos(p.importe)}</p>)
-        ) : <p>A definir</p>}
+        ) : <p>{o.anticipoAplicado > 0 && aPagar(o) <= 0 ? 'Con el anticipo a favor' : 'A definir'}</p>}
         {o.nota && <p className="pt-1">Nota: {o.nota}</p>}
       </div>
       <div className="grid grid-cols-3 gap-6 pt-16 text-center">
@@ -186,7 +216,8 @@ export default function OrdenPage() {
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] text-[#a39e97]">CUIT {o.cuit} · {fechaLarga(o.fecha)}</p>
-            <p className={cn('font-display text-2xl font-bold tabular-nums text-[#3d2c24]', o.estado === 'anulada' && 'line-through opacity-60')}>{pesos(o.total)}</p>
+            <p className={cn('font-display text-2xl font-bold tabular-nums text-[#3d2c24]', o.estado === 'anulada' && 'line-through opacity-60')}>{pesos(aPagar(o))}</p>
+            {o.anticipoAplicado > 0 && <p className="text-[11px] text-[#7d6c64]">Facturas {pesos(o.total)} − anticipo a favor {pesos(o.anticipoAplicado)}</p>}
           </div>
           <span className={cn('shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold', COLOR_ESTADO[o.estado])}>{ESTADOS_ORDEN[o.estado]}</span>
         </div>
@@ -199,6 +230,13 @@ export default function OrdenPage() {
             </li>
           ))}
         </ul>
+        {o.anticipoAplicado > 0 && (
+          <div className="flex items-center gap-2 text-[12px]">
+            <span className="w-10 shrink-0 tabular-nums text-[#a39e97]">{o.anticipoAplicadoEl ? fechaCorta(o.anticipoAplicadoEl) : ''}</span>
+            <span className="min-w-0 flex-1 text-[#3d2c24]">Se paga con el anticipo a favor</span>
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-[#3d2c24]">−{pesos(o.anticipoAplicado)}</span>
+          </div>
+        )}
         {o.nota && <p className="text-[12px] text-[#7d6c64]">{o.nota}</p>}
         <ul className="space-y-0.5 border-t border-[#f3efe9] pt-2 text-[11.5px] text-[#7d6c64]">
           {pasos.map((x) => <li key={x.titulo}><b className="text-[#3d2c24]">{x.titulo}</b> {x.quien ?? 'alguien'} · {horaAR(x.at)}{x.extra ? `: ${x.extra}` : ''}</li>)}
@@ -230,8 +268,8 @@ export default function OrdenPage() {
       )}
 
       {o.estado === 'armada' && !p.autorizar && <p className="rounded-xl bg-[#f3efe9] px-3 py-2.5 text-[12px] text-[#7d6c64]">Espera que la autorice un socio que no sea quien la armó.</p>}
-      {p.autorizar && <button type="button" className={BOTON} disabled={ocupado} onClick={() => void accion({ accion: 'autorizar' }, 'Orden autorizada')}>Autorizar el pago de {pesos(o.total)}</button>}
-      {p.pagar && <CargarPago o={o} alListo={recargar} />}
+      {p.autorizar && <button type="button" className={BOTON} disabled={ocupado} onClick={() => void accion({ accion: 'autorizar' }, 'Orden autorizada')}>{aPagar(o) > 0 ? `Autorizar el pago de ${pesos(aPagar(o))}` : 'Autorizar (se paga con el anticipo)'}</button>}
+      {p.pagar && (aPagar(o) > 0 ? <CargarPago o={o} alListo={recargar} /> : <AplicarAnticipo o={o} alListo={recargar} />)}
 
       <button type="button" className={BOTON_SUAVE} onClick={() => window.print()}><Printer className="size-4" /> Imprimir o guardar en PDF</button>
 

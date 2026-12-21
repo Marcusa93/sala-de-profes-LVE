@@ -8,7 +8,7 @@ import { Check, Loader2, ReceiptText, Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { NoDisponible } from '@/lib/contable/plan'
 import type { FacturaParaPagar, FacturasRespuesta, ParaArmarRespuesta, ProveedorParaPagar } from '@/lib/contable/ordenes'
-import { BOTON, BOTON_SUAVE, INPUT, LABEL, TARJETA, enviarIva, fechaCorta, fetcherIva, leerPlata, pesos } from '../../../iva/_components/formato'
+import { BOTON, BOTON_SUAVE, INPUT, LABEL, TARJETA, aTexto, enviarIva, fechaCorta, fetcherIva, leerPlata, pesos } from '../../../iva/_components/formato'
 import { Encabezado, Estado } from '../../contabilidad/_components/comun'
 
 // ---------------------------------------------------------------------------
@@ -73,32 +73,45 @@ function ElegirProveedor({ alElegir }: { alElegir: (cuit: string) => void }) {
 function ElegirFacturas({ cuit, alVolver }: { cuit: string; alVolver: () => void }) {
   const router = useRouter()
   const { data, error, isLoading } = useSWR<FacturasRespuesta | NoDisponible>(`${API}?armar=1&cuit=${cuit}`, fetcherIva, { revalidateOnFocus: false })
-  const [elegidas, setElegidas] = useState<Set<string>>(() => new Set())
+  // ref → cuánto se paga (texto): por defecto, todo lo que falta
+  const [elegidas, setElegidas] = useState<Record<string, string>>({})
   const [aCuenta, setACuenta] = useState('')
+  const [usarAnticipo, setUsarAnticipo] = useState(true)
   const [fecha, setFecha] = useState(hoy)
   const [nota, setNota] = useState('')
   const [guardando, setGuardando] = useState(false)
   const d = data?.disponible ? data : null
   if (!d) return <Estado encabezado={ENCABEZADO} cargando={isLoading && !data} error={error} noDisponible={data && !data.disponible ? data.error : null} />
 
-  const libres = d.facturas.filter((f) => !f.enOrden && f.pendiente > 0.009)
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const libres = d.facturas.filter((f) => f.pendiente > 0.009)
+  const importeDe = (f: FacturaParaPagar) => leerPlata(elegidas[f.ref] ?? '') ?? 0
+  const malas = libres.filter((f) => f.ref in elegidas && (importeDe(f) <= 0 || importeDe(f) > f.pendiente + 0.01))
+  const deFacturas = r2(libres.reduce((s, f) => s + (f.ref in elegidas ? importeDe(f) : 0), 0))
   const nCuenta = leerPlata(aCuenta) ?? 0
-  const total = Math.round((libres.reduce((s, f) => s + (elegidas.has(f.ref) ? f.pendiente : 0), 0) + nCuenta) * 100) / 100
-  const listo = total > 0 && !!fecha
+  // El anticipo a favor paga facturas; no se puede dar otro anticipo en la misma orden
+  const hayAnticipo = d.anticipo > 0.009
+  const aplicado = hayAnticipo && usarAnticipo && nCuenta <= 0 ? r2(Math.min(d.anticipo, deFacturas)) : 0
+  const total = r2(deFacturas + nCuenta)
+  const conPlata = r2(total - aplicado)
+  const listo = total > 0 && !malas.length && !!fecha
   const alternar = (f: FacturaParaPagar) => setElegidas((x) => {
-    const y = new Set(x)
-    if (y.has(f.ref)) y.delete(f.ref)
-    else y.add(f.ref)
+    const y = { ...x }
+    if (f.ref in y) delete y[f.ref]
+    else y[f.ref] = aTexto(f.pendiente)
     return y
   })
-  const todas = () => setElegidas(new Set(libres.map((f) => f.ref)))
+  const todas = () => setElegidas(Object.fromEntries(libres.map((f) => [f.ref, aTexto(f.pendiente)])))
 
   async function armar() {
     setGuardando(true)
     const r = await enviarIva<{ ok: true; id: string; numero: number }>(API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accion: 'armar', cuit, fecha, nota, a_cuenta: nCuenta, facturas: libres.filter((f) => elegidas.has(f.ref)).map((f) => ({ ref: f.ref, importe: f.pendiente })) }),
+      body: JSON.stringify({
+        accion: 'armar', cuit, fecha, nota, a_cuenta: nCuenta, anticipo_aplicado: aplicado,
+        facturas: libres.filter((f) => f.ref in elegidas).map((f) => ({ ref: f.ref, importe: importeDe(f) })),
+      }),
     })
     if (!r.ok) {
       setGuardando(false)
@@ -132,8 +145,9 @@ function ElegirFacturas({ cuit, alVolver }: { cuit: string; alVolver: () => void
         ) : (
           <ul className="space-y-1.5">
             {d.facturas.map((f) => {
-              const elegida = elegidas.has(f.ref)
-              const bloqueada = !!f.enOrden || f.pendiente <= 0.009
+              const elegida = f.ref in elegidas
+              const bloqueada = f.pendiente <= 0.009
+              const mala = malas.includes(f)
               return (
                 <li key={f.ref} className={cn('rounded-xl px-2.5 py-2 ring-1', elegida ? 'bg-[#f0f7f5] ring-[#006d5a]/30' : 'bg-[#faf8f5] ring-transparent', bloqueada && 'opacity-60')}>
                   <button type="button" disabled={bloqueada} className="flex w-full items-center gap-2 text-left" onClick={() => alternar(f)}>
@@ -141,26 +155,56 @@ function ElegirFacturas({ cuit, alVolver }: { cuit: string; alVolver: () => void
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[12px] font-semibold text-[#3d2c24]">{f.detalle}</span>
                       <span className="block text-[10.5px] text-[#a39e97]">
-                        {fechaCorta(f.fecha)}{f.pagado > 0.009 ? ` · total ${pesos(f.total)}, ya pagado ${pesos(f.pagado)}` : ''}{f.enOrden ? ` · en la orden N° ${f.enOrden.numero}` : ''}
+                        {fechaCorta(f.fecha)}
+                        {f.pagado > 0.009 ? ` · total ${pesos(f.total)}, ya pagado ${pesos(f.pagado)}` : ''}
+                        {f.enOrden ? (bloqueada ? ` · entera en la orden N° ${f.enOrden.numero}` : ` · ${pesos(f.enOrden.importe)} en la orden N° ${f.enOrden.numero}`) : ''}
                       </span>
                     </span>
-                    <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-[#3d2c24]">{pesos(f.pendiente)}</span>
+                    {!bloqueada && <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-[#3d2c24]">{pesos(f.pendiente)}</span>}
                   </button>
+                  {elegida && (
+                    <label className="mt-1.5 flex items-center gap-2 pl-7">
+                      <span className="text-[11px] text-[#7d6c64]">Se paga</span>
+                      <input inputMode="decimal" aria-label={`Cuánto se paga de ${f.detalle}`} className={cn(INPUT, 'min-w-0 flex-1 py-1.5 text-right tabular-nums', mala && 'border-[#ea504c]')} value={elegidas[f.ref]} onChange={(e) => setElegidas((x) => ({ ...x, [f.ref]: e.target.value }))} />
+                    </label>
+                  )}
+                  {mala && <p className="pl-7 pt-1 text-[11px] font-semibold text-[#ea504c]">Tiene que ser más que 0 y hasta {pesos(f.pendiente)}</p>}
                 </li>
               )
             })}
           </ul>
         )}
-        <label className="block space-y-1"><span className={LABEL}>Anticipo (todavía no llegó la factura)</span><input inputMode="decimal" className={cn(INPUT, 'tabular-nums')} placeholder="0" value={aCuenta} onChange={(e) => setACuenta(e.target.value)} /></label>
+        {deFacturas > 0 && <p className="text-[11px] leading-snug text-[#7d6c64]">Para pagar solo una parte de una factura, cambiá el importe. El resto queda para otra orden.</p>}
+        {aplicado <= 0 && (
+          <label className="block space-y-1"><span className={LABEL}>Anticipo (todavía no llegó la factura)</span><input inputMode="decimal" className={cn(INPUT, 'tabular-nums')} placeholder="0" value={aCuenta} onChange={(e) => setACuenta(e.target.value)} /></label>
+        )}
       </section>
 
+      {hayAnticipo && (
+        <section className={TARJETA}>
+          <button type="button" className="flex w-full items-start gap-2 text-left" onClick={() => setUsarAnticipo((x) => !x)}>
+            <span className={cn('mt-px flex size-5 shrink-0 items-center justify-center rounded-md ring-1', usarAnticipo ? 'bg-[#006d5a] ring-[#006d5a]' : 'bg-white ring-[#ebe6df]')}>{usarAnticipo && <Check className="size-3.5 text-white" />}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-bold text-[#3d2c24]">Usar el anticipo a favor: {pesos(d.anticipo)}</span>
+              <span className="block text-[11px] leading-snug text-[#7d6c64]">Se le pagó antes de que llegara la factura. Paga primero las facturas elegidas; con plata, solo lo que falte.</span>
+            </span>
+          </button>
+          {usarAnticipo && nCuenta > 0 && <p className="text-[11px] font-semibold text-[#9a6418]">Con un anticipo nuevo en la misma orden no se puede usar: sacá el anticipo de arriba.</p>}
+        </section>
+      )}
+
       <section className={TARJETA}>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="min-w-0 space-y-1"><span className={LABEL}>Fecha de la orden</span><input type="date" className={cn(INPUT, 'min-w-0 px-2 text-[13px]')} value={fecha} max={d.hoy} onChange={(e) => setFecha(e.target.value)} /></label>
-          <div className="min-w-0 space-y-1"><span className={LABEL}>Total</span><p className="py-2 text-right text-[17px] font-bold tabular-nums text-[#3d2c24]">{pesos(total)}</p></div>
-        </div>
+        <dl className="space-y-1 text-[12.5px] tabular-nums">
+          {deFacturas > 0 && <div className="flex justify-between gap-2"><dt className="text-[#7d6c64]">Facturas</dt><dd className="text-[#3d2c24]">{pesos(deFacturas)}</dd></div>}
+          {nCuenta > 0 && <div className="flex justify-between gap-2"><dt className="text-[#7d6c64]">Anticipo que se da</dt><dd className="text-[#3d2c24]">{pesos(nCuenta)}</dd></div>}
+          {aplicado > 0 && <div className="flex justify-between gap-2"><dt className="text-[#7d6c64]">Con el anticipo a favor</dt><dd className="text-[#3d2c24]">−{pesos(aplicado)}</dd></div>}
+          <div className="flex items-baseline justify-between gap-2 border-t border-[#f3efe9] pt-1"><dt className="font-bold text-[#3d2c24]">A pagar</dt><dd className="text-[17px] font-bold text-[#3d2c24]">{pesos(conPlata)}</dd></div>
+        </dl>
+        <label className="block space-y-1"><span className={LABEL}>Fecha de la orden</span><input type="date" className={cn(INPUT, 'px-2 text-[13px]')} value={fecha} max={d.hoy} onChange={(e) => setFecha(e.target.value)} /></label>
         <label className="block space-y-1"><span className={LABEL}>Nota</span><input className={INPUT} placeholder="Opcional: cómo y cuándo se paga" value={nota} onChange={(e) => setNota(e.target.value)} /></label>
-        <button type="button" className={BOTON} disabled={!listo || guardando} onClick={() => void armar()}>{guardando ? <Loader2 className="size-4 animate-spin" /> : `Armar la orden por ${pesos(total)}`}</button>
+        <button type="button" className={BOTON} disabled={!listo || guardando} onClick={() => void armar()}>
+          {guardando ? <Loader2 className="size-4 animate-spin" /> : conPlata > 0 ? `Armar la orden por ${pesos(conPlata)}` : 'Armar la orden (se paga con el anticipo)'}
+        </button>
         <button type="button" className={BOTON_SUAVE} onClick={alVolver}>Volver</button>
         <p className="text-[11px] leading-snug text-[#7d6c64]">Queda para que la autorice un socio que no sea quien la armó. Todavía no baja la deuda: eso pasa cuando se carga el pago.</p>
       </section>
