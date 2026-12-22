@@ -19,7 +19,7 @@ export default function FinanzasContablePage() {
       icon={Wallet}
       partes={[
         { titulo: 'Movimientos entre cuentas', descripcion: 'Cuánto hay en cada caja y banco, y lo que pasa de una a otra: retiros de los locales, depósitos y transferencias', icon: ArrowRightLeft, href: '/contable/traspasos' },
-        { titulo: 'Bancos y conciliación', descripcion: 'Se sube el extracto de ICBC, BBVA o Macro y la app lo concilia con los pagos, los cheques y las acreditaciones', icon: Building2, href: '/contable/contabilidad/bancos' },
+        { titulo: 'Bancos y conciliación', descripcion: 'Se sube el extracto de ICBC, BBVA, Macro o Supervielle y la app lo concilia con los pagos, los cheques y las acreditaciones', icon: Building2, href: '/contable/contabilidad/bancos' },
         { titulo: 'Cheques emitidos', descripcion: 'Cheques y e-cheq entregados a proveedores: cuánto sale del banco y cuándo', icon: Banknote, href: '/contable/cheques' },
         { titulo: 'Cheques recibidos', descripcion: 'Cheques de terceros en cartera: depositados, endosados a un proveedor o rechazados', icon: Banknote },
         { titulo: 'Cobros con tarjeta', descripcion: 'Lo vendido con tarjeta en Fudo contra lo que liquidan las tarjetas y llega al banco (comisiones, retenciones, demora)', icon: CreditCard },

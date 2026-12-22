@@ -1,6 +1,6 @@
 'use client'
 
-import { FileText, HandCoins, Landmark, ReceiptText, Truck } from 'lucide-react'
+import { FileCheck, FileText, HandCoins, Landmark, ReceiptText, Truck } from 'lucide-react'
 import { Sector } from '../_components/Sector'
 
 // ---------------------------------------------------------------------------
@@ -17,9 +17,10 @@ export default function ComprasContablePage() {
       subtitulo="Facturas, órdenes de pago y lo que se le debe a cada proveedor"
       icon={Truck}
       partes={[
-        { titulo: 'Facturas de proveedores', descripcion: 'Las del mes, de Mis Comprobantes Recibidos de ARCA, cruzadas con los gastos de Fudo', icon: FileText, href: '/iva?tab=compras' },
+        { titulo: 'Facturas de proveedores', descripcion: 'Las del mes cargadas en Fudo, de Santa Fe y La 24: juntas o por local, y lo que falta pagar', icon: FileText, href: '/contable/compras/facturas' },
         { titulo: 'Órdenes de pago', descripcion: 'Qué facturas se pagan, con qué medio (transferencia, cheque, e-cheq, efectivo) y el comprobante para el proveedor', icon: ReceiptText, href: '/contable/ordenes' },
         { titulo: 'Cuentas corrientes', descripcion: 'Lo que se le debe a cada proveedor: compras cargadas en Fudo menos pagos, con el detalle de cada peso', icon: HandCoins, href: '/contable/cuentas' },
+        { titulo: 'Comprobantes de ARCA', descripcion: 'Los de Mis Comprobantes Recibidos, cruzados con los gastos de Fudo. Hay que subir el archivo del mes', icon: FileCheck, href: '/iva?tab=compras' },
         { titulo: 'Libro IVA Compras', descripcion: 'Sale de las facturas recibidas. Está en Impositivo, con la declaración del mes', icon: Landmark, href: '/iva?tab=libro' },
       ]}
     />

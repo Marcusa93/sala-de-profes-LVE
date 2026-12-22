@@ -93,6 +93,7 @@ export const CLAVES_CUENTA = {
   banco_bbva: 'Banco BBVA',
   banco_macro: 'Banco Macro',
   banco_icbc: 'Banco ICBC',
+  banco_supervielle: 'Banco Supervielle',
   mercado_pago: 'Billetera Mercado Pago',
   valores_a_depositar: 'Cheques de terceros a depositar',
   tarjetas_credito_a_cobrar: 'Tarjetas de crédito a cobrar',
@@ -167,7 +168,7 @@ export type Regla = {
 export const REGLAS: Regla[] = [
   { id: 'venta_dia', movimiento: 'Venta del día (por sucursal y medio de pago)', fuente: 'Fudo → Ventas', frecuencia: 'Diaria', debe: ['caja_santa_fe', 'caja_la_24', 'tarjetas_credito_a_cobrar', 'tarjetas_debito_a_cobrar', 'pedidosya_a_cobrar', 'clientes_cta_cte'], haber: ['ventas_salon', 'ventas_take_away', 'ventas_pedidosya', 'iva_debito'], nota: 'IVA solo sobre lo facturado. El criterio para las ventas sin comprobante lo define el contador.', etapa: 1 },
   { id: 'cierre_caja', movimiento: 'Retiro de efectivo: de un local a la caja principal', fuente: 'Finanzas › Movimientos entre cuentas', frecuencia: 'Cuando ocurre', debe: ['caja_principal'], haber: ['caja_santa_fe', 'caja_la_24'], nota: 'Se carga en la app: Fudo no comparte los retiros. La diferencia de arqueo todavía no se asienta sola.', etapa: 1 },
-  { id: 'deposito', movimiento: 'Depósito de efectivo en el banco', fuente: 'Finanzas › Movimientos entre cuentas', frecuencia: 'Cuando ocurre', debe: ['banco_bbva', 'banco_macro', 'banco_icbc'], haber: ['caja_principal', 'caja_santa_fe', 'caja_la_24'], etapa: 1 },
+  { id: 'deposito', movimiento: 'Depósito de efectivo en el banco', fuente: 'Finanzas › Movimientos entre cuentas', frecuencia: 'Cuando ocurre', debe: ['banco_bbva', 'banco_macro', 'banco_icbc', 'banco_supervielle'], haber: ['caja_principal', 'caja_santa_fe', 'caja_la_24'], etapa: 1 },
   { id: 'traspaso', movimiento: 'Movimiento entre cuentas (bancos, billetera, cajas)', fuente: 'Finanzas › Movimientos entre cuentas', frecuencia: 'Cuando ocurre', debe: [], haber: [], variable: { debe: 'La cuenta donde entra', haber: 'La cuenta de donde sale' }, etapa: 1 },
   { id: 'liquidacion_tarjetas', movimiento: 'Liquidación de tarjetas acreditada', fuente: 'Finanzas › Cobros con tarjeta', frecuencia: 'Por liquidación', debe: ['banco_bbva', 'banco_macro', 'comisiones_tarjetas', 'iva_credito', 'retenciones_iva', 'retenciones_iibb', 'retenciones_ganancias'], haber: ['tarjetas_credito_a_cobrar', 'tarjetas_debito_a_cobrar'], etapa: 1 },
   { id: 'liquidacion_pedidosya', movimiento: 'Liquidación de PedidosYa', fuente: 'Ventas › Cobros a acreditar', frecuencia: 'Por liquidación', debe: ['comisiones_pedidosya', 'iva_credito'], haber: ['pedidosya_a_cobrar'], variable: { debe: 'Banco donde acredita' }, etapa: 1 },

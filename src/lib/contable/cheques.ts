@@ -8,7 +8,7 @@ import type { EstadoCheque } from './cuentas'
 // baja la deuda con el proveedor; acá se sigue cuándo sale la plata del banco.
 // ---------------------------------------------------------------------------
 
-export const CUENTAS_BANCO = ['ICBC', 'BBVA', 'Macro'] as const
+export const CUENTAS_BANCO = ['ICBC', 'BBVA', 'Macro', 'Supervielle'] as const
 
 /** Un cheque se puede presentar hasta 30 días después de su fecha de pago */
 export const DIAS_PARA_COBRAR = 30

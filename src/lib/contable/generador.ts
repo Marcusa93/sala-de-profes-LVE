@@ -10,7 +10,7 @@ import { PV_DE_LOCAL } from './ventas'
 import { leerAnticipos, leerAnticiposAplicados, leerCoberturas, leerGuardados } from './cuentas-servidor'
 import { pagadoConOrden, pagosQueCuentan, repartirAnticipo } from './ordenes'
 import { cargarPlan, leerConfig, registrarAsiento, type NuevoAsiento, type RenglonAsiento } from './plan-servidor'
-import { normalizar, type FaltaRegla, type ResumenGeneracion, type TipoRegla } from './automatico'
+import { PREFIJO_PAGO, normalizar, type FaltaRegla, type ResumenGeneracion, type TipoRegla } from './automatico'
 import { r2, type ClaveCuenta } from './plan'
 
 // ---------------------------------------------------------------------------
@@ -78,7 +78,7 @@ class Faltantes {
 
 type Item = { asiento: NuevoAsiento; falta: string | null }
 
-const BANCO_DE: Record<string, ClaveCuenta> = { icbc: 'banco_icbc', bbva: 'banco_bbva', macro: 'banco_macro' }
+const BANCO_DE: Record<string, ClaveCuenta> = { icbc: 'banco_icbc', bbva: 'banco_bbva', macro: 'banco_macro', supervielle: 'banco_supervielle' }
 
 /**
  * Genera (o regenera) los asientos automáticos de un mes. Devuelve qué hizo.
@@ -111,10 +111,25 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
   /** Qué orígenes se leyeron bien: solo en esos se borran los asientos que ya no corresponden */
   const leidos = new Set<string>()
 
-  /** Cuenta de un medio de pago de Fudo: { id } | 'ignorar' | null (falta enseñar) */
-  const cuentaMedio = (local: LocalFudo, medio: string, importe: number): { id: string } | 'ignorar' | null => {
-    const clave = `${local}:${normalizar(medio)}`
-    const r = reglas.medio_pago.get(clave)
+  /**
+   * Cuenta de un medio de pago de Fudo: { id } | 'ignorar' | null (falta enseñar).
+   * Los pagos a proveedores tienen su propia regla: las transferencias de los
+   * clientes entran a un banco y las de los pagos salen de otro. Sin ella, un
+   * pago usa la de los cobros solo si es una caja (el efectivo) o se ignora.
+   */
+  const cajas = new Set([plan.claves.caja_santa_fe, plan.claves.caja_la_24, plan.claves.caja_principal].filter(Boolean))
+  const cuentaMedio = (uso: 'cobro' | 'pago', local: LocalFudo, medio: string, importe: number): { id: string } | 'ignorar' | null => {
+    const claveCobro = `${local}:${normalizar(medio)}`
+    let clave = claveCobro
+    let r = reglas.medio_pago.get(claveCobro)
+    if (uso === 'pago') {
+      const propia = reglas.medio_pago.get(`${PREFIJO_PAGO}${claveCobro}`)
+      const sirveLaDeCobros = r?.ignorar || (!!r?.cuenta_id && cajas.has(r.cuenta_id))
+      if (propia || !sirveLaDeCobros) {
+        clave = `${PREFIJO_PAGO}${claveCobro}`
+        r = propia
+      }
+    }
     if (r?.ignorar) {
       usar('medio_pago', clave)
       return 'ignorar'
@@ -123,7 +138,7 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
       usar('medio_pago', clave)
       return { id: r.cuenta_id }
     }
-    faltan.add('medio_pago', clave, `${medio} (${NOMBRE_LOCAL[local]})`, local, importe)
+    faltan.add('medio_pago', clave, `${uso === 'pago' ? 'Pagos a proveedores con' : 'Cobros con'} ${medio} (${NOMBRE_LOCAL[local]})`, local, importe)
     return null
   }
 
@@ -148,7 +163,7 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
         let peya = 0
         for (const [medio, importe] of medios) {
           if (Math.abs(importe) < 0.005) continue
-          const c = cuentaMedio(local, medio, importe)
+          const c = cuentaMedio('cobro', local, medio, importe)
           if (c === 'ignorar') continue
           if (!c) {
             sinRegla.push(medio)
@@ -251,7 +266,7 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
       const pagos = cob && conOrden > 0 ? pagosQueCuentan(conPagos.pagos, cob.pagadoAntes, conOrden) : conPagos.pagos
       for (const p of pagos) {
         if (!enRango(p.fecha) || Math.abs(p.importe) < 0.005) continue
-        const c = cuentaMedio(g.local, p.medio, p.importe)
+        const c = cuentaMedio('pago', g.local, p.medio, p.importe)
         if (c === 'ignorar') continue
         items.push({
           asiento: {
@@ -264,7 +279,7 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
               ...(c ? [{ cuenta: c, centro_costo: g.local, haber: p.importe, detalle: p.medio }] : []),
             ],
           },
-          falta: c ? null : `Falta enseñar a qué cuenta va el medio de pago «${p.medio}» de ${NOMBRE_LOCAL[g.local]}`,
+          falta: c ? null : `Falta enseñar de qué cuenta salen los pagos con «${p.medio}» de ${NOMBRE_LOCAL[g.local]}`,
         })
       }
     }

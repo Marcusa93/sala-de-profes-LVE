@@ -56,6 +56,7 @@ export function TopBar() {
     '/iva': 'Impositivo',
     '/contable/ventas': 'Ventas y facturación',
     '/contable/compras': 'Compras y proveedores',
+    '/contable/compras/facturas': 'Facturas de proveedores',
     '/contable/finanzas': 'Finanzas',
     '/contable/cuentas': 'Cuentas corrientes',
     '/contable/cheques': 'Cheques',

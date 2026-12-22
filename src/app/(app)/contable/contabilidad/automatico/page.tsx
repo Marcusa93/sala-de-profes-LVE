@@ -8,7 +8,7 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, Play, Sparkles, Trash2, Wor
 import { cn } from '@/lib/utils'
 import type { NoDisponible, PlanRespuesta } from '@/lib/contable/plan'
 import {
-  LECCION, ORIGEN_REGLA, TIPOS_REGLA,
+  LECCION, ORIGEN_REGLA, TIPOS_REGLA, textoRegla,
   type EstadoAutomatico, type FaltaRegla, type Hallazgo, type Regla, type ResumenGeneracion, type Sugerencia, type TipoRegla,
 } from '@/lib/contable/automatico'
 import { BOTON, BOTON_SUAVE, TARJETA, enviarIva, fetcherIva, pesosRedondo } from '../../../iva/_components/formato'
@@ -155,13 +155,13 @@ function TabEnsenar({ d, plan, recargar }: { d: EstadoAutomatico; plan: PlanResp
     recargar()
   }
   async function borrar(r: Regla) {
-    if (!confirm(`¿Borrar la regla «${r.clave}»? Lo que la usaba va a quedar sin imputar.`)) return
+    if (!confirm(`¿Borrar la regla «${textoRegla(r)}»? Lo que la usaba va a quedar sin imputar.`)) return
     const x = await enviarIva('/api/contable/automatico', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'borrar_regla', tipo: r.tipo, clave: r.clave }) })
     if (!x.ok) return void toast.error(x.error)
     recargar()
   }
 
-  const reglas = d.reglas.filter((r) => (filtro === 'todas' || r.tipo === filtro) && (!texto || r.clave.includes(texto.toLowerCase())))
+  const reglas = d.reglas.filter((r) => (filtro === 'todas' || r.tipo === filtro) && (!texto || `${r.clave} ${textoRegla(r)}`.toLowerCase().includes(texto.toLowerCase())))
 
   return (
     <div className="space-y-3">
@@ -221,7 +221,7 @@ function TabEnsenar({ d, plan, recargar }: { d: EstadoAutomatico; plan: PlanResp
             <li key={`${r.tipo}|${r.clave}`} className="space-y-1 border-b border-[#f3efe9] pb-2 last:border-0">
               <div className="flex items-start gap-2">
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[12.5px] font-bold text-[#3d2c24]">{r.clave}</span>
+                  <span className="block text-[12.5px] font-bold text-[#3d2c24]">{textoRegla(r)}</span>
                   <span className="block text-[10.5px] text-[#a39e97]">{TIPOS_REGLA[r.tipo].titulo} · {ORIGEN_REGLA[r.origen]}{r.veces ? ` · usada ${r.veces} ${r.veces === 1 ? 'vez' : 'veces'}` : ''}{r.nota ? ` · ${r.nota}` : ''}</span>
                 </span>
                 <button aria-label="Borrar regla" onClick={() => borrar(r)} className="p-1 text-[#a39e97]"><Trash2 className="size-3.5" /></button>

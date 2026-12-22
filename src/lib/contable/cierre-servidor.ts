@@ -53,7 +53,7 @@ export async function pasosCierre(admin: SupabaseClient, periodo: string): Promi
   const extractos = (ext ?? []) as { id: string; banco: BancoClave; desde: string; hasta: string }[]
   const { data: pend } = extractos.length ? await admin.from('contable_extracto_lineas').select('extracto_id').eq('estado', 'pendiente').in('extracto_id', extractos.map((e) => e.id)) : { data: [] }
   const conPendientes = new Set(((pend ?? []) as { extracto_id: string }[]).map((p) => p.extracto_id))
-  for (const banco of ['banco_bbva', 'banco_macro', 'banco_icbc'] as BancoClave[]) {
+  for (const banco of ['banco_bbva', 'banco_macro', 'banco_icbc', 'banco_supervielle'] as BancoClave[]) {
     const cuenta = plan.claves[banco]
     if (!cuenta) continue
     const { count } = await admin.from('contable_asiento_lineas').select('id, contable_asientos!inner(fecha)', { count: 'exact', head: true }).eq('cuenta_id', cuenta).gte('contable_asientos.fecha', inicio).lte('contable_asientos.fecha', hasta)

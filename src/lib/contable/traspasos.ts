@@ -14,7 +14,7 @@ export type OrigenTraspaso = 'cierre_caja' | 'deposito' | 'traspaso'
 export type Claves = Partial<Record<ClaveCuenta, string>>
 
 const CAJAS_LOCALES: ClaveCuenta[] = ['caja_santa_fe', 'caja_la_24']
-const BANCOS_CLAVE: ClaveCuenta[] = ['banco_bbva', 'banco_macro', 'banco_icbc']
+const BANCOS_CLAVE: ClaveCuenta[] = ['banco_bbva', 'banco_macro', 'banco_icbc', 'banco_supervielle']
 const PLATA: ClaveCuenta[] = [...CAJAS_LOCALES, 'caja_principal', ...BANCOS_CLAVE, 'mercado_pago', 'valores_a_depositar']
 
 /**

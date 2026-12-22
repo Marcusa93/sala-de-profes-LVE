@@ -1,3 +1,4 @@
+import { NOMBRE_LOCAL, type LocalFudo } from './cruce'
 import type { Asiento } from './plan'
 
 // ---------------------------------------------------------------------------
@@ -16,10 +17,24 @@ export const normalizar = (s: string) =>
 export type TipoRegla = 'medio_pago' | 'categoria_gasto' | 'cuit_proveedor' | 'concepto_banco'
 
 export const TIPOS_REGLA: Record<TipoRegla, { titulo: string; ayuda: string }> = {
-  medio_pago: { titulo: 'Medios de pago', ayuda: 'Con qué se cobró o se pagó en Fudo y a qué cuenta va (caja, tarjetas, banco). Se separa por local.' },
+  medio_pago: { titulo: 'Medios de pago', ayuda: 'Con qué se cobró en Fudo y a qué cuenta va (caja, tarjetas, banco). Se separa por local. Los pagos a proveedores tienen su propia regla («Pagos con…»), porque la plata puede salir de otro banco; el efectivo usa la misma caja.' },
   categoria_gasto: { titulo: 'Categorías de gasto', ayuda: 'La categoría de cada gasto de Fudo y a qué cuenta va (mercadería, luz, alquiler…).' },
   cuit_proveedor: { titulo: 'Proveedores (CUIT)', ayuda: 'Para las facturas de ARCA que no están en Fudo: a qué cuenta va cada proveedor.' },
   concepto_banco: { titulo: 'Conceptos del banco', ayuda: 'Palabras del extracto («COMISION», «IMP. LEY 25413») y a qué cuenta van.' },
+}
+
+/** La regla de los pagos a proveedores con un medio: aparte de la de los cobros */
+export const PREFIJO_PAGO = 'pago:'
+
+/** «pago:santa_fe:transferencias» → «Pagos con transferencias (Santa Fe)» */
+export function textoRegla(r: { tipo: TipoRegla; clave: string }): string {
+  if (r.tipo !== 'medio_pago') return r.clave
+  const pago = r.clave.startsWith(PREFIJO_PAGO)
+  const [local, ...medio] = (pago ? r.clave.slice(PREFIJO_PAGO.length) : r.clave).split(':')
+  const nombre = NOMBRE_LOCAL[local as LocalFudo]
+  if (!nombre || !medio.length) return r.clave
+  const m = medio.join(':')
+  return `${pago ? `Pagos con ${m}` : m.charAt(0).toUpperCase() + m.slice(1)} (${nombre})`
 }
 
 export type OrigenRegla = 'manual' | 'aprendido' | 'sugerido'
@@ -91,7 +106,7 @@ export type EstadoAutomatico = {
 // Bancos
 // ---------------------------------------------------------------------------
 
-export const BANCOS = { banco_bbva: 'BBVA', banco_macro: 'Macro', banco_icbc: 'ICBC', mercado_pago: 'Mercado Pago' } as const
+export const BANCOS = { banco_bbva: 'BBVA', banco_macro: 'Macro', banco_icbc: 'ICBC', banco_supervielle: 'Supervielle', mercado_pago: 'Mercado Pago' } as const
 export type BancoClave = keyof typeof BANCOS
 
 export type EstadoLinea = 'pendiente' | 'conciliada' | 'asentada' | 'ignorada'
