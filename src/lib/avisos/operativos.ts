@@ -326,6 +326,30 @@ const MAX_GASTOS_POR_PULSO = 40
 /** Solo las compras de estos últimos días suman stock en la app (ver arriba) */
 const DIAS_QUE_SUMAN_STOCK = 3
 
+/**
+ * Gastos de Fudo que ya están en la app. Lee de a páginas: Supabase devuelve
+ * hasta 1.000 filas por consulta y con más recibos que eso (1.942 el 23/12) los
+ * gastos que no entraban parecían nuevos. Se volvían a revisar en cada pulso y,
+ * si un producto se había dado de alta después, se sumaba su renglón aunque ya
+ * estaba en el «importe sin detallar» (frutilla del gasto #2737: $7.500 de más).
+ */
+export async function gastosYaEnApp(admin: SupabaseClient, ids: string[]): Promise<Set<string>> {
+  const PAGINA = 1000
+  const deTabla = async (tabla: 'stock_receipts' | 'kitchen_orders' | 'bar_orders') => {
+    const vistos: string[] = []
+    for (let desde = 0; ; desde += PAGINA) {
+      const { data, error } = await admin.from(tabla).select('id, fudo_expense_id')
+        .in('fudo_expense_id', ids).order('id', { ascending: true }).range(desde, desde + PAGINA - 1)
+      if (error) throw new Error(`No se pudo leer ${tabla}: ${error.message}`)
+      const filas = (data ?? []) as { fudo_expense_id: string | null }[]
+      vistos.push(...filas.map((f) => String(f.fudo_expense_id)))
+      if (filas.length < PAGINA) return vistos
+    }
+  }
+  const listas = await Promise.all([deTabla('stock_receipts'), deTabla('kitchen_orders'), deTabla('bar_orders')])
+  return new Set(listas.flat())
+}
+
 // Devuelve un resumen: queda en la respuesta del pulso (net._http_response)
 // para ver qué hizo sin entrar al servidor.
 async function importarGastosManuales(admin: SupabaseClient, ahora: Date): Promise<ResumenImportacion> {
@@ -351,12 +375,13 @@ async function importarGastosManuales(admin: SupabaseClient, ahora: Date): Promi
 
   // Cuáles ya están en la app (los creó o vinculó la app, o ya se importaron)
   const ids = gastos.map((g) => g.id)
-  const [{ data: r }, { data: k }, { data: b }] = await Promise.all([
-    admin.from('stock_receipts').select('fudo_expense_id').in('fudo_expense_id', ids),
-    admin.from('kitchen_orders').select('fudo_expense_id').in('fudo_expense_id', ids),
-    admin.from('bar_orders').select('fudo_expense_id').in('fudo_expense_id', ids),
-  ])
-  const yaEnApp = new Set([...(r ?? []), ...(k ?? []), ...(b ?? [])].map((x: { fudo_expense_id: string | null }) => x.fudo_expense_id))
+  let yaEnApp: Set<string>
+  try {
+    yaEnApp = await gastosYaEnApp(admin, ids)
+  } catch (err) {
+    // Sin saber qué está cargado no se importa nada: duplicaría compras
+    return { ...resumen, fallo: err instanceof Error ? err.message.slice(0, 200) : 'No se pudo leer lo ya cargado' }
+  }
   const pendientes = gastos.filter((g) => !yaEnApp.has(g.id))
   resumen.pendientes = pendientes.length
 
