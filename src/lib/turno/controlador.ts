@@ -1,3 +1,4 @@
+import { laCerroElSistema } from '@/lib/turno/automaticas'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { fechaOperativa } from '@/lib/attendance/jornada'
@@ -95,7 +96,7 @@ export async function armarSituacion(admin: SupabaseClient, ahora = new Date()) 
     parte('abiertas', async () => (await tareas(admin.from('turno_tareas').select('*').in('estado', ABIERTAS).in('origen', ['sistema', 'externa', 'manual']).order('created_at').limit(80)))
       .map((t) => ({ id: t.id, origen: t.origen, tipo: t.tipo, clave: t.origen === 'externa' ? t.ref : undefined, titulo: t.titulo, detalle: t.detalle, desde: fechaHora(t.created_at), asignada: !!t.asignado_a, enlace: t.enlace_url }))),
     parte('cerradas', async () => (await tareas(admin.from('turno_tareas').select('*').in('estado', ['hecha', 'no_se_pudo', 'resuelta']).gte('hecho_at', hace(3)).order('hecho_at', { ascending: false }).limit(60)))
-      .filter((t) => t.origen !== 'fija' || t.nota || t.dato)
+      .filter((t) => t.origen !== 'fija' || ((t.nota || t.dato) && !laCerroElSistema(t)))
       .map((t) => ({ id: t.id, origen: t.origen, clave: t.origen === 'externa' ? t.ref : undefined, titulo: t.titulo, estado: t.estado, nota: t.nota?.slice(0, 300), dato: t.dato, cuando: fechaHora(t.hecho_at) }))),
     parte('stock', async () => {
       const c = await chequeosStock(admin)

@@ -4,6 +4,7 @@ import { sendPushToUser } from '@/lib/push/send'
 import { encargadosDeTurno, saleElDia } from '@/lib/protocolos/protocolos'
 import { leerAcceso } from '@/lib/operaciones/acceso'
 import { enviarTelegram } from '@/lib/telegram/send'
+import { cerrarComprobadas, laCerroElSistema } from '@/lib/turno/automaticas'
 
 // ---------------------------------------------------------------------------
 // Checklist del turno (encargados) — Santa Fe
@@ -20,7 +21,8 @@ import { enviarTelegram } from '@/lib/telegram/send'
 //   + 60'               → encargados y Joaquín
 //   23:55               → resumen del día a Joaquín (aviso) y a los socios (Telegram)
 // Lo que se corrige solo (la producción se confirmó, el stock dejó de dar
-// negativo, el pedido web se preparó) se cierra solo como «resuelta».
+// negativo, el pedido web se preparó) se cierra solo como «resuelta». Las fijas
+// que dejan rastro en la app o en Fudo también se cierran solas (automaticas.ts).
 // ---------------------------------------------------------------------------
 
 export type Turno = 'manana' | 'tarde' | 'dia'
@@ -410,10 +412,16 @@ class Buzon {
 /** Revisa el checklist y manda los avisos que correspondan. Idempotente. */
 export async function procesarChecklist(admin: SupabaseClient, ahora = new Date()): Promise<Record<string, number>> {
   const fecha = fechaOperativa(ahora)
-  const cont = { fijas: 0, nuevas: 0, resueltas: 0, avisos: 0, escaladas: 0, resumen: 0 }
+  const cont = { fijas: 0, nuevas: 0, resueltas: 0, automaticas: 0, avisos: 0, escaladas: 0, resumen: 0 }
   cont.fijas = await asegurarFijas(admin, fecha)
   const { error: sinTabla } = await admin.from('turno_tareas').select('id', { head: true, count: 'exact' }).limit(1)
   if (sinTabla) return cont
+
+  // Antes de avisar atrasos: cerrar las fijas que ya se ven hechas.
+  cont.automaticas = await cerrarComprobadas(admin, fecha, ahora).catch((err) => {
+    console.error('[turno/automaticas]', err instanceof Error ? err.message : err)
+    return 0
+  })
 
   // Lo que detecta la app: cada 15 minutos (las consultas no son livianas).
   const ajustes = await leerAjustes(admin)
@@ -504,14 +512,15 @@ export async function textoResumen(admin: SupabaseClient, fecha: string): Promis
   const ids = [...new Set(todas.flatMap((t) => [t.asignado_a, t.hecho_por]).filter(Boolean) as string[])]
   const { data: perfiles } = ids.length ? await admin.from('profiles').select('id, first_name').in('id', ids) : { data: [] }
   const nombre = new Map(((perfiles ?? []) as { id: string; first_name: string | null }[]).map((p) => [p.id, p.first_name ?? '']))
-  const quien = (t: TareaTurno) => nombre.get(t.hecho_por ?? t.asignado_a ?? '') || 'sin asignar'
+  const quien = (t: TareaTurno) => laCerroElSistema(t) ? 'lo vio el sistema' : nombre.get(t.hecho_por ?? t.asignado_a ?? '') || 'sin asignar'
 
   const lineas: string[] = [`*Checklist del turno · ${diaMes(fecha)}*`]
   for (const turno of ['manana', 'tarde', 'dia'] as Turno[]) {
     const del = fijas.filter((t) => t.turno === turno)
     if (!del.length) continue
     const hechas = del.filter((t) => t.estado === 'hecha').length
-    lineas.push(`${NOMBRE_TURNO[turno]}: ${hechas} de ${del.length} (${Math.round((hechas / del.length) * 100)} %)`)
+    const solas = del.filter(laCerroElSistema).length
+    lineas.push(`${NOMBRE_TURNO[turno]}: ${hechas} de ${del.length} (${Math.round((hechas / del.length) * 100)} %)${solas ? `, ${solas} las comprobó el sistema` : ''}`)
   }
   const sinHacer = fijas.filter((t) => ABIERTAS.includes(t.estado))
   const noSePudo = todas.filter((t) => t.estado === 'no_se_pudo' && t.fecha === fecha)
@@ -551,6 +560,8 @@ export async function pendientesDeCierre(admin: SupabaseClient, userId: string, 
       .sort((a, b) => Math.abs(a.inicio - ahora.getTime()) - Math.abs(b.inicio - ahora.getTime()))[0]
     if (!suyo) return []
     const turno = turnoDeEntrada(suyo.desde)
+    // Lo que terminó recién se comprueba ahora, sin esperar la próxima pasada. Si Fudo tarda, no demora la salida.
+    await Promise.race([cerrarComprobadas(admin, fecha, ahora, turno).catch(() => 0), new Promise((ok) => setTimeout(ok, 6000))])
     const { data, error } = await admin.from('turno_tareas').select('titulo').eq('fecha', fecha).eq('origen', 'fija').eq('turno', turno).in('estado', ABIERTAS).order('orden')
     if (error) return []
     return ((data ?? []) as { titulo: string }[]).map((t) => t.titulo)
