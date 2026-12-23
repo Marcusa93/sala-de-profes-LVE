@@ -20,6 +20,10 @@ import { repartirPago } from '@/lib/compras/saldo'
 //     en Fudo) → la diferencia queda "a pagar" en un recibo NOTA_DIFERENCIA_FUDO
 //   · pagado en parte (en Fudo sigue «impago») → lo pagado queda en pagado_fudo
 //     de sus recibos y se debe solo el resto (Joaquín 23/12, Oyambre #707)
+//   · pagado acá y otra vez impago en Fudo (corrigieron o anularon el pago) →
+//     vuelve a "a pagar" (Bennasar #2654: pagado el 3/12, después anulado; igual
+//     que en la 24, e40dbce). Solo lo que se marcó solo, no lo que pagó una persona.
+// La contabilidad no usa estos recibos: lee los pagos directo de Fudo.
 // Corre con el pulso de Fudo (una vez por hora) y al abrir Cuentas por pagar.
 // ---------------------------------------------------------------------------
 
@@ -38,6 +42,8 @@ export type ResultadoPagosFudo = {
   ajustados: number
   /** Gastos a los que les cambió lo pagado en parte */
   parciales: number
+  /** Gastos pagados acá que en Fudo volvieron a quedar impagos */
+  reabiertos: number
   errores: number
 }
 
@@ -51,6 +57,14 @@ const DIAS_REVISAR_ANULADOS = 60
 const diaAR = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
 
 export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<ResultadoPagosFudo> {
+  // Primero: lo que vuelve a deberse se revisa abajo como el resto
+  let reabiertos: string[] | null = null
+  try {
+    reabiertos = await reabrirImpagos(admin)
+  } catch (err) {
+    console.warn('[pagos-fudo] no se pudo revisar lo que volvió a quedar impago:', err instanceof Error ? err.message : err)
+  }
+
   // fudo_expense_id no está en los tipos generados
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (admin.from('stock_receipts') as any)
@@ -67,7 +81,7 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     porGasto.set(id, [...(porGasto.get(id) ?? []), r])
   }
 
-  const res: ResultadoPagosFudo = { revisados: 0, pagados: 0, recibosPagados: 0, cancelados: [], reactivados: 0, ajustados: 0, parciales: 0, errores: 0 }
+  const res: ResultadoPagosFudo = { revisados: 0, pagados: 0, recibosPagados: 0, cancelados: [], reactivados: 0, ajustados: 0, parciales: 0, reabiertos: reabiertos?.length ?? 0, errores: reabiertos ? 0 : 1 }
   const pagadosDetalle: string[] = []
   const anuladosDetalle: string[] = []
   const reactivadosDetalle: string[] = []
@@ -174,6 +188,18 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     })
   }
 
+  if (reabiertos?.length) {
+    void logAudit(admin, {
+      userId: null,
+      userName: 'Sistema',
+      action: 'receipts_unpaid_again_in_fudo',
+      module: 'pedidos',
+      entityType: 'stock_receipt',
+      description: `Estaban pagados y en Fudo volvieron a quedar impagos, vuelven a la deuda: ${reabiertos.map((id) => `gasto #${id}`).join('; ')}`.slice(0, 1000),
+      metadata: { gastos: reabiertos },
+    })
+  }
+
   if (parcialesDetalle.length > 0) {
     void logAudit(admin, {
       userId: null,
@@ -201,9 +227,43 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
 }
 
 /**
+ * Gastos que la app marcó pagados sola (paid_by vacío) y que hoy están impagos
+ * en Fudo: vuelven a "a pagar". Una sola consulta con los impagos de Fudo. Los
+ * 'anulado_fudo' no entran acá: si vuelven a estar vigentes los reactiva la
+ * pasada de abajo. Devuelve los ids de los gastos que volvieron.
+ */
+async function reabrirImpagos(admin: SupabaseClient): Promise<string[]> {
+  const POR_PAGINA = 500
+  const impagos: string[] = []
+  for (let pagina = 1; pagina <= 10; pagina++) {
+    const r = await fudoFetch<{ data?: Res[] }>(
+      `/expenses?filter[status]=eq.UNPAID&fields[expense]=status,canceled&page[size]=${POR_PAGINA}&page[number]=${pagina}`,
+    )
+    const filas = r.data ?? []
+    impagos.push(...filas.filter((g) => g.attributes?.status === 'UNPAID' && g.attributes?.canceled !== true).map((g) => String(g.id)))
+    if (filas.length < POR_PAGINA) break
+  }
+  const vuelven = new Set<string>()
+  for (let i = 0; i < impagos.length; i += 100) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (admin.from('stock_receipts') as any)
+      .update({ payment_status: 'a_pagar', paid_at: null, payment_method: 'cuenta_corriente' })
+      .in('fudo_expense_id', impagos.slice(i, i + 100))
+      .eq('payment_status', 'pagado')
+      .is('paid_by', null)
+      .select('fudo_expense_id')
+    if (error) throw error
+    for (const f of (data ?? []) as { fudo_expense_id: string }[]) vuelven.add(String(f.fudo_expense_id))
+  }
+  return [...vuelven]
+}
+
+/**
  * Gasto impago con una parte ya pagada en Fudo: reparte lo pagado entre sus
  * recibos «a pagar». La Cta. Cte. figura en Fudo como un pago más, pero es lo
  * que se debe: no cuenta. Si anulan el pago en Fudo, vuelve a deberse todo.
+ * Lo que una persona ya marcó pagado en la app es parte de ese mismo pago: se
+ * resta, para no descontarlo dos veces.
  * Devuelve lo pagado si algo cambió; si no, null.
  */
 async function aplicarPagoParcial(admin: SupabaseClient, expenseId: string, incluidos: Res[]): Promise<number | null> {
@@ -215,14 +275,16 @@ async function aplicarPagoParcial(admin: SupabaseClient, expenseId: string, incl
   // Se releen: la diferencia con Fudo pudo agregar o cambiar un recibo recién
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (admin.from('stock_receipts') as any)
-    .select('id, cost_total, pagado_fudo')
+    .select('id, cost_total, pagado_fudo, payment_status')
     .eq('fudo_expense_id', expenseId)
-    .eq('payment_status', 'a_pagar')
+    .in('payment_status', ['a_pagar', 'pagado'])
     .order('id', { ascending: true })
   if (error) throw error
-  const recibos = (data ?? []) as { id: number; cost_total: number | null; pagado_fudo: number | null }[]
+  const filas = (data ?? []) as { id: number; cost_total: number | null; pagado_fudo: number | null; payment_status: string }[]
+  const recibos = filas.filter((r) => r.payment_status === 'a_pagar')
+  const yaEnApp = filas.filter((r) => r.payment_status === 'pagado').reduce((t, r) => t + (Number(r.cost_total) || 0), 0)
   const antes = new Map(recibos.map((r) => [r.id, Number(r.pagado_fudo) || 0]))
-  const cambios = repartirPago(recibos, pagado).filter((x) => Math.abs(x.pagado_fudo - (antes.get(x.id) ?? 0)) >= 0.01)
+  const cambios = repartirPago(recibos, pagado - yaEnApp).filter((x) => Math.abs(x.pagado_fudo - (antes.get(x.id) ?? 0)) >= 0.01)
   for (const c of cambios) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error: upErr } = await (admin.from('stock_receipts') as any)

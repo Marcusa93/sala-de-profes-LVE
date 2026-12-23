@@ -196,7 +196,7 @@ export default function CuentasPage() {
         for (const c of r.cancelados ?? []) {
           toast.info(`${c.proveedor ?? 'Sin proveedor'} ${fmtMoney(c.total)}: el gasto #${c.expenseId} está anulado en Fudo, ya no suma a la deuda`, { duration: 10_000 })
         }
-        if (r.recibosPagados > 0 || (r.cancelados ?? []).length > 0 || (r.reactivados ?? 0) > 0 || (r.parciales ?? 0) > 0) void fetchData()
+        if (r.recibosPagados > 0 || (r.cancelados ?? []).length > 0 || (r.reactivados ?? 0) > 0 || (r.parciales ?? 0) > 0 || (r.reabiertos ?? 0) > 0) void fetchData()
       })
       .catch(() => {})
     return () => { alive = false }
