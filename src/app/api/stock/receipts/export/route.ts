@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isManagerOrAbove } from '@/lib/roles'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // GET /api/stock/receipts/export?from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   const { data: rows, error } = await admin
     .from('stock_receipts')
     .select(`
-      id, received_date, qty, unit, cost_per_unit, cost_total,
+      id, received_date, qty, unit, cost_per_unit, cost_total, pagado_fudo,
       payment_status, payment_method, paid_at, note,
       fudo_expense_id, expense_category_name, comprobante_tipo, comprobante_numero,
       stock_items(name),
@@ -58,6 +59,7 @@ export async function GET(request: NextRequest) {
     unit: string | null
     cost_per_unit: number | null
     cost_total: number | null
+    pagado_fudo: number | null
     payment_status: string | null
     payment_method: string | null
     paid_at: string | null
@@ -81,6 +83,7 @@ export async function GET(request: NextRequest) {
     Unidad: r.unit ?? '',
     'Costo unitario': r.cost_per_unit ?? '',
     'Costo total': r.cost_total ?? '',
+    'Falta pagar': r.payment_status === 'a_pagar' ? saldoRecibo(r) : '',
     Factura: r.comprobante_numero ? `${r.comprobante_tipo ? `${r.comprobante_tipo} ` : ''}${r.comprobante_numero}` : '',
     Categoría: r.expense_category_name ?? '',
     Estado: r.payment_status === 'a_pagar' ? 'Pendiente' : r.payment_status === 'anulado_fudo' ? 'Anulado en Fudo' : 'Pagado',
@@ -98,7 +101,7 @@ export async function GET(request: NextRequest) {
     const monto = Number(d['Costo total']) || 0
     p.compras++
     p.total += monto
-    if (d.Estado === 'Pendiente') p.pendiente += monto
+    if (d.Estado === 'Pendiente') p.pendiente += Number(d['Falta pagar']) || 0
     porProveedor.set(d.Proveedor, p)
   }
   const redondo = (n: number) => Math.round(n * 100) / 100
@@ -113,7 +116,7 @@ export async function GET(request: NextRequest) {
   const ws = XLSX.utils.json_to_sheet(data)
   // Anchos de columna aprox
   ws['!cols'] = [
-    { wch: 12 }, { wch: 22 }, { wch: 28 }, { wch: 10 }, { wch: 8 }, { wch: 14 }, { wch: 12 },
+    { wch: 12 }, { wch: 22 }, { wch: 28 }, { wch: 10 }, { wch: 8 }, { wch: 14 }, { wch: 12 }, { wch: 12 },
     { wch: 18 }, { wch: 22 }, { wch: 10 }, { wch: 16 }, { wch: 12 }, { wch: 11 }, { wch: 10 }, { wch: 30 },
   ]
 

@@ -4,6 +4,7 @@ import { DESDE_COMPRAS_EN_APP } from '@/lib/avisos/operativos'
 import { MODO_FACTURA_PENDIENTE } from '@/lib/compras/factura-en-fudo'
 import { sendPushToUser } from '@/lib/push/send'
 import { logAudit } from '@/lib/audit'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // Control diario de compras: Sala de Profes contra Fudo (a las 20, una vez)
@@ -106,12 +107,12 @@ export async function controlDiarioCompras(admin: SupabaseClient, opciones: { ah
     g.id, { saldo: redondo(g.montoGasto - g.pagos.filter((p) => p.paymentMethodId !== ctaCte).reduce((t, p) => t + p.amount, 0)), proveedor: g.provider },
   ]))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: aPagar } = await (admin.from('stock_receipts') as any).select('fudo_expense_id, cost_total').eq('payment_status', 'a_pagar')
+  const { data: aPagar } = await (admin.from('stock_receipts') as any).select('fudo_expense_id, cost_total, pagado_fudo').eq('payment_status', 'a_pagar')
   const enApp = new Map<string, number>()
   let sinGastoEnFudo = 0
-  for (const r of (aPagar ?? []) as { fudo_expense_id: string | null; cost_total: number | null }[]) {
+  for (const r of (aPagar ?? []) as { fudo_expense_id: string | null; cost_total: number | null; pagado_fudo: number | null }[]) {
     if (!r.fudo_expense_id) { if (Number(r.cost_total) > 0) sinGastoEnFudo++; continue }
-    enApp.set(String(r.fudo_expense_id), redondo((enApp.get(String(r.fudo_expense_id)) ?? 0) + (Number(r.cost_total) || 0)))
+    enApp.set(String(r.fudo_expense_id), redondo((enApp.get(String(r.fudo_expense_id)) ?? 0) + saldoRecibo(r)))
   }
   const distintos: string[] = []
   for (const id of new Set([...saldoFudo.keys(), ...enApp.keys()])) {

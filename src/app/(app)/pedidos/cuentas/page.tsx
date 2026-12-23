@@ -21,6 +21,7 @@ import type { ResultadoPagosFudo } from '@/lib/compras/pagos-fudo'
 import { SinPrecioSection, faltaPrecio } from '../_components/SinPrecio'
 import { ResumenPagar } from '../_components/ResumenPagar'
 import { TODO_EN_FUDO } from '@/lib/compras/datos-gasto'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 /** Todo se carga y se paga en Fudo (TODO_EN_FUDO): lo que tiene gasto allá no se paga desde acá */
 const pagaEnFudo = (r: { fudo_expense_id?: string | null }) => TODO_EN_FUDO && !!r.fudo_expense_id
@@ -36,6 +37,8 @@ type Receipt = {
   qty: number
   unit: string | null
   cost_total: number | null
+  /** Lo ya pagado en Fudo de lo que sigue "a pagar": se debe el resto (saldoRecibo) */
+  pagado_fudo?: number | null
   note: string | null
   received_date: string
   /** anulado_fudo: el gasto está anulado en Fudo y no suma a la deuda (lib/compras/pagos-fudo) */
@@ -62,7 +65,7 @@ type Receipt = {
 // ---------------------------------------------------------------------------
 
 type ItemCuenta =
-  | { tipo: 'compra'; key: string; expenseId: string; fecha: string; recibos: Receipt[]; total: number }
+  | { tipo: 'compra'; key: string; expenseId: string; fecha: string; recibos: Receipt[]; /** Lo que falta pagar */ total: number; /** Lo ya pagado en Fudo */ pagado: number }
   | { tipo: 'recibo'; key: string; fecha: string; r: Receipt }
 
 function itemsDelGrupo(recibos: Receipt[]): ItemCuenta[] {
@@ -76,7 +79,8 @@ function itemsDelGrupo(recibos: Receipt[]): ItemCuenta[] {
     out.push({
       tipo: 'compra', key: `g${expenseId}`, expenseId, recibos: rs,
       fecha: rs.reduce((m, r) => (r.received_date < m ? r.received_date : m), rs[0].received_date),
-      total: rs.reduce((t, r) => t + (Number(r.cost_total) || 0), 0),
+      total: rs.reduce((t, r) => t + saldoRecibo(r), 0),
+      pagado: rs.reduce((t, r) => t + (Number(r.pagado_fudo) || 0), 0),
     })
   }
   return out.sort((a, b) => b.fecha.localeCompare(a.fecha))
@@ -143,7 +147,7 @@ export default function CuentasPage() {
   const fetchData = useCallback(async () => {
     const { createClient } = await import('@/lib/supabase/client')
     const supabase = createClient()
-    const campos = 'id, supplier_id, qty, unit, cost_total, note, received_date, payment_status, paid_at, payment_method, comprobante_numero, fudo_expense_id, suppliers!stock_receipts_supplier_id_fkey(name, phone, contact_name), stock_items!stock_receipts_stock_item_id_fkey(name)'
+    const campos = 'id, supplier_id, qty, unit, cost_total, pagado_fudo, note, received_date, payment_status, paid_at, payment_method, comprobante_numero, fudo_expense_id, suppliers!stock_receipts_supplier_id_fkey(name, phone, contact_name), stock_items!stock_receipts_stock_item_id_fkey(name)'
     // Los "a pagar" TODOS (antes salían de los últimos 300 recibos y los más
     // viejos quedaban afuera del saldo); de los pagados, solo los recientes.
     // Sin filtrar por cost_total: los "a pagar" sin precio también se traen
@@ -192,7 +196,7 @@ export default function CuentasPage() {
         for (const c of r.cancelados ?? []) {
           toast.info(`${c.proveedor ?? 'Sin proveedor'} ${fmtMoney(c.total)}: el gasto #${c.expenseId} está anulado en Fudo, ya no suma a la deuda`, { duration: 10_000 })
         }
-        if (r.recibosPagados > 0 || (r.cancelados ?? []).length > 0 || (r.reactivados ?? 0) > 0) void fetchData()
+        if (r.recibosPagados > 0 || (r.cancelados ?? []).length > 0 || (r.reactivados ?? 0) > 0 || (r.parciales ?? 0) > 0) void fetchData()
       })
       .catch(() => {})
     return () => { alive = false }
@@ -231,7 +235,7 @@ export default function CuentasPage() {
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null)
   const [compraAbierta, setCompraAbierta] = useState<string | null>(null)
   const [deshaciendoPago, setDeshaciendoPago] = useState<string | null>(null)
-  const totalPending = useMemo(() => pending.reduce((acc, r) => acc + (Number(r.cost_total) || 0), 0), [pending])
+  const totalPending = useMemo(() => pending.reduce((acc, r) => acc + saldoRecibo(r), 0), [pending])
 
   const groups = useMemo(() => {
     const map = new Map<string, { name: string; phone: string | null; contact: string | null; receipts: Receipt[]; total: number; oldestDate: string }>()
@@ -239,7 +243,7 @@ export default function CuentasPage() {
       const key = r.supplier_id ?? 'none'
       const g = map.get(key) ?? { name: r.supplier_name, phone: r.supplier_phone, contact: r.supplier_contact, receipts: [], total: 0, oldestDate: r.received_date }
       g.receipts.push(r)
-      g.total += Number(r.cost_total) || 0
+      g.total += saldoRecibo(r)
       if (r.received_date < g.oldestDate) g.oldestDate = r.received_date
       map.set(key, g)
     }
@@ -605,7 +609,12 @@ export default function CuentasPage() {
                             </p>
                             <p className="truncate text-[10px] text-[#a39e97]">{resumen}</p>
                           </div>
-                          <span className="shrink-0 text-xs font-bold tabular-nums text-[#3d2c24]">{fmtMoney(c.total)}</span>
+                          <span className="shrink-0 text-right text-xs font-bold tabular-nums text-[#3d2c24]">
+                            {fmtMoney(c.total)}
+                            {c.pagado > 0.009 && (
+                              <span className="block text-[10px] font-semibold text-[#006d5a]" title={`Ya se pagó ${fmtMoney(c.pagado)} en Fudo`}>de {fmtMoney(c.pagado + c.total)}</span>
+                            )}
+                          </span>
                           <span className="shrink-0 rounded-lg bg-[#eef4fc] px-2 py-1 text-[10.5px] font-semibold text-[#2f5d8a]" title={`Gasto #${c.expenseId} en Fudo: cuando se paga allá, acá se marca solo`}>
                             Se paga en Fudo
                           </span>

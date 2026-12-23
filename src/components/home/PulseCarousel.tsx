@@ -16,6 +16,7 @@ import type { LucideIcon } from 'lucide-react'
 import { ArrowRight, BarChart3, Scale, ShoppingCart, UtensilsCrossed } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { motion, AnimatePresence } from '@/components/ui/motion'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -90,7 +91,7 @@ export function PulseCarousel({ ventasHoy, esSocio = false }: {
       const [kitchenRes, barRes, receiptsRes] = await Promise.all([
         supabase.from('kitchen_orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
         supabase.from('bar_orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase.from('stock_receipts').select('cost_total').eq('payment_status', 'a_pagar').not('cost_total', 'is', null),
+        supabase.from('stock_receipts').select('cost_total, pagado_fudo').eq('payment_status', 'a_pagar').not('cost_total', 'is', null),
       ])
       const countsOk = !kitchenRes.error || !barRes.error
       if (!countsOk && receiptsRes.error) return // nada útil: el slide no aparece
@@ -98,7 +99,7 @@ export function PulseCarousel({ ventasHoy, esSocio = false }: {
       // Tolerante a que la migración de payment_status no esté aplicada
       const aPagar = receiptsRes.error
         ? null
-        : Math.round((receiptsRes.data ?? []).reduce((acc, r) => acc + (Number((r as { cost_total: number | null }).cost_total) || 0), 0))
+        : Math.round((receiptsRes.data ?? []).reduce((acc, r) => acc + saldoRecibo(r), 0))
       if (alive) setCompras({ aPagar, pendientes })
     }
 

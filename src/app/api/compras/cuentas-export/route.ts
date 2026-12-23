@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isManagerOrAbove } from '@/lib/roles'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // GET /api/compras/cuentas-export?desde=YYYY-MM-DD&hasta=YYYY-MM-DD
@@ -22,6 +23,7 @@ type Fila = {
   qty: number | null
   unit: string | null
   cost_total: number | null
+  pagado_fudo: number | null
   payment_method: string | null
   note: string | null
   fudo_expense_id: string | null
@@ -51,7 +53,7 @@ export async function GET(request: NextRequest) {
   const admin = createAdminClient()
   let q = admin
     .from('stock_receipts')
-    .select('id, received_date, qty, unit, cost_total, payment_method, note, fudo_expense_id, comprobante_tipo, comprobante_numero, stock_items(name), suppliers!stock_receipts_supplier_id_fkey(name)')
+    .select('id, received_date, qty, unit, cost_total, pagado_fudo, payment_method, note, fudo_expense_id, comprobante_tipo, comprobante_numero, stock_items(name), suppliers!stock_receipts_supplier_id_fkey(name)')
     .eq('payment_status', 'a_pagar')
     .order('received_date', { ascending: true })
     .order('id', { ascending: true })
@@ -73,7 +75,9 @@ export async function GET(request: NextRequest) {
     Producto: productoDe(r),
     Cantidad: r.qty ?? '',
     Unidad: r.unit ?? '',
-    Monto: r.cost_total != null && Number(r.cost_total) > 0 ? Number(r.cost_total) : '',
+    // Lo que se debe: sin lo que ya se pagó en Fudo
+    Monto: r.cost_total != null && Number(r.cost_total) > 0 ? saldoRecibo(r) : '',
+    'Ya pagado': Number(r.pagado_fudo) > 0 ? Number(r.pagado_fudo) : '',
     'Falta precio': r.cost_total != null && Number(r.cost_total) > 0 ? '' : 'Sí',
     'Gasto Fudo': r.fudo_expense_id ? `#${r.fudo_expense_id}` : '',
     Recibo: r.id,
@@ -109,7 +113,7 @@ export async function GET(request: NextRequest) {
   wsR['!cols'] = [{ wch: 28 }, { wch: 16 }, { wch: 9 }, { wch: 40 }, { wch: 10 }, { wch: 12 }, { wch: 12 }]
   XLSX.utils.book_append_sheet(wb, wsR, 'Resumen')
   const wsD = XLSX.utils.json_to_sheet(detalle)
-  wsD['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 18 }, { wch: 34 }, { wch: 9 }, { wch: 8 }, { wch: 12 }, { wch: 11 }, { wch: 11 }, { wch: 8 }]
+  wsD['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 18 }, { wch: 34 }, { wch: 9 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 11 }, { wch: 8 }]
   XLSX.utils.book_append_sheet(wb, wsD, 'Detalle')
 
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer

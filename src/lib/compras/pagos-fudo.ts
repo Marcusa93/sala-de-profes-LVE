@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fudoFetch } from '@/lib/fudoClient'
-import { medioLveDesdeFudo } from '@/lib/fudo/expenses'
+import { fudoPaymentMethodId, medioLveDesdeFudo } from '@/lib/fudo/expenses'
 import { logAudit } from '@/lib/audit'
 import { NOTA_DIFERENCIA_FUDO } from '@/lib/compras/datos-gasto'
+import { repartirPago } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // Pagos hechos en Fudo → Sala de Profes
@@ -17,6 +18,8 @@ import { NOTA_DIFERENCIA_FUDO } from '@/lib/compras/datos-gasto'
 //     a estar vigente, el recibo vuelve solo a "a pagar".
 //   · sin pagar y con más monto en Fudo que en la app (ej. le agregaron el IVA
 //     en Fudo) → la diferencia queda "a pagar" en un recibo NOTA_DIFERENCIA_FUDO
+//   · pagado en parte (en Fudo sigue «impago») → lo pagado queda en pagado_fudo
+//     de sus recibos y se debe solo el resto (Joaquín 23/12, Oyambre #707)
 // Corre con el pulso de Fudo (una vez por hora) y al abrir Cuentas por pagar.
 // ---------------------------------------------------------------------------
 
@@ -33,6 +36,8 @@ export type ResultadoPagosFudo = {
   /** Gastos anulados que en Fudo volvieron a estar vigentes (sus recibos vuelven a "a pagar") */
   reactivados: number
   ajustados: number
+  /** Gastos a los que les cambió lo pagado en parte */
+  parciales: number
   errores: number
 }
 
@@ -62,10 +67,11 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     porGasto.set(id, [...(porGasto.get(id) ?? []), r])
   }
 
-  const res: ResultadoPagosFudo = { revisados: 0, pagados: 0, recibosPagados: 0, cancelados: [], reactivados: 0, ajustados: 0, errores: 0 }
+  const res: ResultadoPagosFudo = { revisados: 0, pagados: 0, recibosPagados: 0, cancelados: [], reactivados: 0, ajustados: 0, parciales: 0, errores: 0 }
   const pagadosDetalle: string[] = []
   const anuladosDetalle: string[] = []
   const reactivadosDetalle: string[] = []
+  const parcialesDetalle: string[] = []
 
   for (const [expenseId, recibos] of [...porGasto].slice(0, MAX_GASTOS)) {
     res.revisados++
@@ -114,6 +120,16 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     }
     if (attrs.status !== 'PAID') {
       if (await ajustarDiferencia(admin, expenseId, Number(attrs.amount ?? NaN))) res.ajustados++
+      try {
+        const parcial = await aplicarPagoParcial(admin, expenseId, gasto.included ?? [])
+        if (parcial != null) {
+          res.parciales++
+          parcialesDetalle.push(`${proveedor ?? 'Sin proveedor'} (gasto #${expenseId}): pagado $${parcial.toLocaleString('es-AR')} de $${Number(attrs.amount ?? total).toLocaleString('es-AR')}`)
+        }
+      } catch (err) {
+        console.warn('[pagos-fudo] pago parcial no registrado:', expenseId, err instanceof Error ? err.message : err)
+        res.errores++
+      }
       continue
     }
 
@@ -130,7 +146,7 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: actualizados, error: upErr } = await (admin.from('stock_receipts') as any)
-      .update({ payment_status: 'pagado', paid_at: paidAt, ...(medio ? { payment_method: medio } : {}) })
+      .update({ payment_status: 'pagado', pagado_fudo: 0, paid_at: paidAt, ...(medio ? { payment_method: medio } : {}) })
       .in('id', recibos.map((r) => r.id))
       .eq('payment_status', 'a_pagar')
       .select('id')
@@ -158,6 +174,18 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     })
   }
 
+  if (parcialesDetalle.length > 0) {
+    void logAudit(admin, {
+      userId: null,
+      userName: 'Sistema',
+      action: 'receipts_partially_paid_in_fudo',
+      module: 'pedidos',
+      entityType: 'stock_receipt',
+      description: `Pagados en parte en Fudo, se debe el resto: ${parcialesDetalle.join('; ')}`.slice(0, 1000),
+      metadata: { gastos: res.parciales },
+    })
+  }
+
   if (res.pagados > 0) {
     void logAudit(admin, {
       userId: null,
@@ -170,6 +198,38 @@ export async function sincronizarPagosDesdeFudo(admin: SupabaseClient): Promise<
     })
   }
   return res
+}
+
+/**
+ * Gasto impago con una parte ya pagada en Fudo: reparte lo pagado entre sus
+ * recibos «a pagar». La Cta. Cte. figura en Fudo como un pago más, pero es lo
+ * que se debe: no cuenta. Si anulan el pago en Fudo, vuelve a deberse todo.
+ * Devuelve lo pagado si algo cambió; si no, null.
+ */
+async function aplicarPagoParcial(admin: SupabaseClient, expenseId: string, incluidos: Res[]): Promise<number | null> {
+  const ctaCte = await fudoPaymentMethodId('cuenta_corriente')
+  const pagado = incluidos
+    .filter((i) => i.type === 'Payment' && i.attributes?.canceled !== true)
+    .filter((i) => (i.relationships?.paymentMethod?.data as { id: string } | null | undefined)?.id !== ctaCte)
+    .reduce((t, i) => t + (Number(i.attributes?.amount) || 0), 0)
+  // Se releen: la diferencia con Fudo pudo agregar o cambiar un recibo recién
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (admin.from('stock_receipts') as any)
+    .select('id, cost_total, pagado_fudo')
+    .eq('fudo_expense_id', expenseId)
+    .eq('payment_status', 'a_pagar')
+    .order('id', { ascending: true })
+  if (error) throw error
+  const recibos = (data ?? []) as { id: number; cost_total: number | null; pagado_fudo: number | null }[]
+  const antes = new Map(recibos.map((r) => [r.id, Number(r.pagado_fudo) || 0]))
+  const cambios = repartirPago(recibos, pagado).filter((x) => Math.abs(x.pagado_fudo - (antes.get(x.id) ?? 0)) >= 0.01)
+  for (const c of cambios) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error: upErr } = await (admin.from('stock_receipts') as any)
+      .update({ pagado_fudo: c.pagado_fudo }).eq('id', c.id).eq('payment_status', 'a_pagar')
+    if (upErr) throw upErr
+  }
+  return cambios.length ? Math.round(pagado * 100) / 100 : null
 }
 
 /**

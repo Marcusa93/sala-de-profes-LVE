@@ -81,7 +81,7 @@ export type GastoConPagos = {
   numero: string | null
   total: number
   pagos: { fecha: string; importe: number; medio: string }[]
-  /** Fudo lo tiene en cuenta corriente, sin pagar */
+  /** Fudo lo da como impago: falta pagar todo o una parte */
   sinPagar: boolean
 }
 

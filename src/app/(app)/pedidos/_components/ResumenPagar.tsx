@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { CalendarRange, Copy, Download } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // Resumen para pagar (martes): lo adeudado por proveedor en un rango de
@@ -16,6 +17,7 @@ export type ReciboPagar = {
   supplier_name: string
   received_date: string
   cost_total: number | null
+  pagado_fudo?: number | null
   comprobante_numero?: string | null
 }
 
@@ -55,8 +57,7 @@ export function ResumenPagar({ recibos }: { recibos: ReciboPagar[] }) {
     for (const r of enRango) {
       const p = m.get(r.supplier_name) ?? { total: 0, recibos: 0, sinPrecio: 0, facturas: new Set<string>() }
       p.recibos++
-      const monto = Number(r.cost_total) || 0
-      if (monto > 0) p.total += monto
+      if (Number(r.cost_total) > 0) p.total += saldoRecibo(r)
       else p.sinPrecio++
       if (r.comprobante_numero) p.facturas.add(r.comprobante_numero)
       m.set(r.supplier_name, p)

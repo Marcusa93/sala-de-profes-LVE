@@ -3440,6 +3440,7 @@ export type Database = {
           qty: number
           unit: string | null
           cost_total: number | null
+          pagado_fudo: number
           cost_per_unit: number | null
           freeze_qty: number | null
           expires_at: string | null
@@ -3461,6 +3462,7 @@ export type Database = {
           qty: number
           unit?: string | null
           cost_total?: number | null
+          pagado_fudo?: number
           cost_per_unit?: number | null
           freeze_qty?: number | null
           expires_at?: string | null
@@ -3482,6 +3484,7 @@ export type Database = {
           qty?: number
           unit?: string | null
           cost_total?: number | null
+          pagado_fudo?: number
           cost_per_unit?: number | null
           freeze_qty?: number | null
           expires_at?: string | null

@@ -30,6 +30,7 @@ import { FacturasPendientes } from './_components/FacturasPendientes'
 import { sugerirInsumo } from '@/lib/compras/lista-pegada'
 import { coincideBusqueda } from '@/lib/buscar'
 import { SinPrecioSection, faltaPrecio } from './_components/SinPrecio'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // /pedidos — el ciclo real, en tres pasos y sin duplicar Fudo
@@ -51,6 +52,8 @@ type ReceiptRow = {
   qty: number
   unit: string | null
   cost_total: number | null
+  /** Lo ya pagado en Fudo: se debe el resto (saldoRecibo) */
+  pagado_fudo?: number | null
   note: string | null
   received_date: string
   payment_status: 'pagado' | 'a_pagar'
@@ -159,14 +162,14 @@ function PedidosContent() {
 
     supabase
       .from('stock_receipts')
-      .select('cost_total')
+      .select('cost_total, pagado_fudo')
       .eq('payment_status', 'a_pagar')
       .then(({ data, error }) => {
         if (error) { setPorPagar(null); return }
-        const all = (data ?? []) as { cost_total: number | null }[]
+        const all = (data ?? []) as { cost_total: number | null; pagado_fudo: number | null }[]
         // Los sin precio no suman al saldo en $, pero se cuentan aparte
         const rows = all.filter((r) => !faltaPrecio(r.cost_total))
-        setPorPagar(Math.round(rows.reduce((acc, r) => acc + (Number(r.cost_total) || 0), 0)))
+        setPorPagar(Math.round(rows.reduce((acc, r) => acc + saldoRecibo(r), 0)))
         setReceiptsCount(rows.length)
         setSinPrecioCount(all.length - rows.length)
       })
@@ -221,7 +224,7 @@ function PedidosContent() {
     const supabase = createClient()
     const { data, error } = await supabase
       .from('stock_receipts')
-      .select('id, supplier_id, qty, unit, cost_total, note, received_date, payment_status, paid_at, payment_method, order_id, fudo_expense_id, suppliers:supplier_id(name)')
+      .select('id, supplier_id, qty, unit, cost_total, pagado_fudo, note, received_date, payment_status, paid_at, payment_method, order_id, fudo_expense_id, suppliers:supplier_id(name)')
       .eq('payment_status', 'a_pagar')
       .order('received_date', { ascending: false })
       // Todos los "a pagar" (con 300 los más viejos quedaban afuera del saldo)
@@ -1157,7 +1160,8 @@ function PedidosContent() {
                                 )}
                               </div>
                               <span className="shrink-0 text-xs font-bold tabular-nums text-[#3d2c24]">
-                                {money(Number(r.cost_total) || 0)}
+                                {money(saldoRecibo(r))}
+                                {Number(r.pagado_fudo) > 0 && <span className="block text-right text-[10px] font-semibold text-[#006d5a]">de {money(Number(r.cost_total) || 0)}</span>}
                               </span>
                               {TODO_EN_FUDO && r.fudo_expense_id ? (
                                 <span className="shrink-0 rounded-lg bg-[#eef4fc] px-2 py-1 text-[10.5px] font-semibold text-[#2f5d8a]" title="Se paga en Fudo: cuando se paga allá, acá se marca solo">Se paga en Fudo</span>
@@ -1277,7 +1281,7 @@ function groupReceiptsBySupplier(list: ReceiptRow[]) {
     const key = r.supplier_id ?? 'none'
     const g = map.get(key) ?? { key, name: r.supplier_name, receipts: [], total: 0 }
     g.receipts.push(r)
-    g.total += Number(r.cost_total) || 0
+    g.total += saldoRecibo(r)
     map.set(key, g)
   }
   return Array.from(map.values()).sort((a, b) => b.total - a.total)

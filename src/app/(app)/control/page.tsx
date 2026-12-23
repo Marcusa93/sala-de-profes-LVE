@@ -44,6 +44,7 @@ import type { StockAnomaliesResponse, StockAnomalyItem } from '@/lib/contracts/s
 import type { StockIntelligenceResponse, StockSetupIssue } from '@/lib/stock/intelligence'
 import type { ChequeosStock, ChequeoStock, ChequeoVarianza } from '@/lib/stock/chequeos'
 import { lotTone, formatLotCountdown, formatQty } from '@/lib/stock/helpers'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -375,15 +376,15 @@ export default function ControlPage() {
       const supabase = createClient()
       const { data, error } = await supabase
         .from('stock_receipts')
-        .select('cost_total')
+        .select('cost_total, pagado_fudo')
         // Solo "a pagar": lo anulado en Fudo (anulado_fudo) no es deuda
         .eq('payment_status', 'a_pagar')
         .not('cost_total', 'is', null)
         .gt('cost_total', 0)
         .limit(500)
       if (error) throw error
-      const rows = (data ?? []) as { cost_total: number }[]
-      const amount = rows.reduce((s, r) => s + Number(r.cost_total), 0)
+      const rows = (data ?? []) as { cost_total: number; pagado_fudo: number | null }[]
+      const amount = rows.reduce((s, r) => s + saldoRecibo(r), 0)
       setPendingDebt({ amount, count: rows.length })
     } catch (err) {
       console.error('[control] pending_debt', err)

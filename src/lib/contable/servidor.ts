@@ -100,7 +100,8 @@ async function gastosDe(local: LocalFudo, cuenta: CuentaFudo | null, desde: stri
         pagos: e.pagos
           .filter((x) => !ctaCte(x.paymentMethodId) && x.createdAt)
           .map((x) => ({ fecha: diaAR(x.createdAt), importe: x.amount, medio: (x.paymentMethodId && medios?.nombre.get(x.paymentMethodId)) || 'Pago' })),
-        sinPagar: !!medios && e.status !== 'PAID' && e.pagos.some((x) => ctaCte(x.paymentMethodId)),
+        // Como lo da Fudo: al pagar una parte puede borrar el movimiento de Cta. Cte. (La 24, #707)
+        sinPagar: !!medios && e.status !== 'PAID',
       },
     }
   })

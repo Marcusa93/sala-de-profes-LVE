@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isSocio } from '@/lib/roles'
 import { importeLinea } from '@/lib/ventas/importe'
+import { saldoRecibo } from '@/lib/compras/saldo'
 
 // ---------------------------------------------------------------------------
 // GET /api/ventas/balance?days=30
@@ -77,6 +78,7 @@ export async function GET(request: NextRequest) {
     type ReceiptRow = {
       stock_item_id: string | null
       cost_total: number | null
+      pagado_fudo: number | null
       payment_status: string
       received_date: string
       stock_items: { name: string | null } | null
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
       fetchAll<ReceiptRow>((from, to) =>
         admin
           .from('stock_receipts')
-          .select('stock_item_id, cost_total, payment_status, received_date, stock_items(name)')
+          .select('stock_item_id, cost_total, pagado_fudo, payment_status, received_date, stock_items(name)')
           .gte('received_date', sinceDate)
           .lte('received_date', todayAR)
           .order('id', { ascending: true })
@@ -123,8 +125,10 @@ export async function GET(request: NextRequest) {
       const day = byDay.get(r.received_date)
       if (day) day.purchased += cost
 
-      if (r.payment_status === 'pagado') paid += cost
-      else pending += cost
+      // Pagado en parte en Fudo: lo pagado va a pagado y el resto a pendiente
+      const falta = r.payment_status === 'pagado' ? 0 : saldoRecibo(r)
+      paid += cost - falta
+      pending += falta
 
       const key = r.stock_item_id ?? 'otros'
       const entry = bySupply.get(key) ?? {
