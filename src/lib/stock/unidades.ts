@@ -11,11 +11,15 @@
 // Si un conteo en kg o l es 20 veces más grande que lo que había (o que el
 // mínimo), casi seguro está en gramos o mililitros: se frena y se pregunta.
 // Si de verdad es así (llegó mucha mercadería), se confirma y se guarda.
+//
+// Lo que va por unidad tiene el mismo problema («Milanesa cruda 1700», nota
+// «1700kg»; 15/12/2026: 41 → 3100), pero ahí no se puede calcular cuántas eran:
+// se frena desde 100 unidades y se pide el número de nuevo.
 // ---------------------------------------------------------------------------
 
 export type DudaUnidad = {
-  /** Lo que sería si estaba en gramos / mililitros */
-  sugerido: number
+  /** Lo que sería si estaba en gramos / mililitros. null: va por unidad y no se puede calcular */
+  sugerido: number | null
   mensaje: string
 }
 
@@ -31,8 +35,15 @@ export function nombreUnidad(unidad: string): string {
 
 export function dudaDeUnidad(nombre: string, unidad: string, nuevo: number, actual: number | null | undefined, minimo: number | null | undefined): DudaUnidad | null {
   const u = unidad.toLowerCase()
-  if (u !== 'kg' && u !== 'l') return null
-  if (!Number.isFinite(nuevo) || nuevo < 20) return null
+  const porPeso = u === 'kg' || u === 'l'
+  if (!Number.isFinite(nuevo) || nuevo < (porPeso ? 20 : 100)) return null
+  if (!porPeso) {
+    // Un stock negativo no dice cuánto había: cuenta como cero.
+    const habiaU = Math.max(Number(actual ?? 0), Number(minimo ?? 0), 0)
+    if (habiaU > 0 ? nuevo < 20 * habiaU : nuevo < 200) return null
+    const habia = Number(actual ?? 0) > 0 ? ` El sistema tenía ${num(Number(actual))}.` : ''
+    return { sugerido: null, mensaje: `¿${num(nuevo)} unidades de ${nombre}?${habia} Se cuenta por unidad, no en gramos ni mililitros.` }
+  }
   const ref = Math.max(Math.abs(Number(actual ?? 0)), Number(minimo ?? 0))
   const raro = ref > 0 ? nuevo >= 20 * ref : nuevo >= 50
   if (!raro) return null

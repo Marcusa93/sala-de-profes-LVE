@@ -1039,7 +1039,7 @@ export async function syncToFudo(
           : writeReason === 'transfer_return'
             ? 'stock_envio_24_anulado'
             : 'manual_stock_write'
-  const note = options.note?.trim() || null
+  let note = options.note?.trim() || null
   const delta = Math.round((newQty - item.current_qty) * 1000) / 1000
   // Para merma/recepción manda el delta explícito si vino; si no, el implícito.
   const effectiveDelta = options.deltaOverride != null
@@ -1059,6 +1059,12 @@ export async function syncToFudo(
       fudoSynced: false,
       error: 'La diferencia de conteo es relevante. Agregá una nota para auditoría.',
     }
+  }
+
+  // Confirmado pese al aviso: queda escrito en el movimiento, para poder revisarlo después
+  if (writeReason === 'physical_count' && options.confirmadoUnidad
+    && dudaDeUnidad(item.name, item.unit, newQty, item.current_qty, (item as { min_qty?: number | null }).min_qty)) {
+    note = `${note ? `${note} · ` : ''}Confirmó la cantidad pese al aviso`
   }
 
   if (!fudoLink && !skipFudo) {

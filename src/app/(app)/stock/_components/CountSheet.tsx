@@ -91,8 +91,12 @@ export function CountSheet({ item, open, canWaste, canConfigure, showMoney, fudo
       const data = await res.json().catch(() => ({}))
       // Una sola unidad: el número parece en gramos o mililitros (lib/stock/unidades)
       if (data?.duda_unidad) {
-        const d = data.duda_unidad as { sugerido: number; mensaje: string }
+        const d = data.duda_unidad as { sugerido: number | null; mensaje: string }
         setSaving(false)
+        if (d.sugerido === null) {
+          if (window.confirm(`${d.mensaje}\n\nAceptar: guardar ${formatQty(cantidad)} igual.\nCancelar: corregir el número.`)) return void saveCount(cantidad, true)
+          return
+        }
         if (window.confirm(`${d.mensaje}\n\nAceptar: eran ${item.unit === 'l' ? 'mililitros' : 'gramos'}, guardar ${formatQty(d.sugerido)} ${item.unit}.\nCancelar: no eran ${item.unit === 'l' ? 'mililitros' : 'gramos'}.`)) return void saveCount(d.sugerido, true)
         if (window.confirm(`¿Guardar ${formatQty(cantidad)} ${item.unit} igual?`)) return void saveCount(cantidad, true)
         return

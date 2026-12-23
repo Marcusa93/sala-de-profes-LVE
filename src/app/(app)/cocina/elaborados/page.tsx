@@ -395,10 +395,10 @@ function Conteo({ elaborados, busqueda, onListo }: { elaborados: Elaborado[]; bu
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       <button
                         type="button"
-                        onClick={() => { setValores((x) => ({ ...x, [e.id]: String(d.sugerido).replace('.', ',') })); setDudasServidor((x) => { const y = { ...x }; delete y[e.id]; return y }) }}
+                        onClick={() => { setValores((x) => ({ ...x, [e.id]: d.sugerido === null ? '' : String(d.sugerido).replace('.', ',') })); setDudasServidor((x) => { const y = { ...x }; delete y[e.id]; return y }) }}
                         className="rounded-full bg-[#006d5a] px-2.5 py-1 text-[11px] font-bold text-white"
                       >
-                        Eran gramos: poner {String(d.sugerido).replace('.', ',')} {e.unit}
+                        {d.sugerido === null ? 'Corregir el número' : `Eran gramos: poner ${String(d.sugerido).replace('.', ',')} ${e.unit}`}
                       </button>
                       <button type="button" onClick={() => setConfirmados((x) => ({ ...x, [e.id]: true }))} className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#9a6418] ring-1 ring-[#e8c98f]">
                         Sí, son {v} {nombreUnidad(e.unit)}

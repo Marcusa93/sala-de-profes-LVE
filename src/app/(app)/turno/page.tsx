@@ -279,7 +279,7 @@ function Fila({ t, d, onCambio }: { t: TareaTurno; d: Datos; onCambio: () => voi
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className={cn('text-[14px] font-bold text-[#3d2c24]', !abierta && 'line-through decoration-[#a39e97]/60')}>{t.titulo}</p>
-          {t.detalle && abierta && <p className="mt-0.5 whitespace-pre-line text-[12.5px] leading-snug text-[#7d6c64]">{t.detalle}</p>}
+          {t.detalle && abierta && <p className="mt-0.5 whitespace-pre-line text-[12.5px] leading-snug text-[#7d6c64]">{t.detalle.trim()}</p>}
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#7d6c64]">
             {t.limite_at && abierta && <span className="flex items-center gap-1"><CalendarClock className="size-3" />hasta las {hora(t.limite_at)}{t.fecha !== d.fecha ? ` del ${diaMes(t.fecha)}` : ''}</span>}
             {t.asignado_a && <span>· {abierta ? 'La tiene' : 'Asignada a'} {d.nombres[t.asignado_a]?.split(' ')[0] ?? 'alguien'}</span>}

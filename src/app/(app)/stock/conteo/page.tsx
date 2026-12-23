@@ -379,10 +379,10 @@ function ConteoContent() {
                               <div className="mt-1.5 flex flex-wrap gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => { const d = dudas[item.id]; setInputs((p) => ({ ...p, [item.id]: String(d.sugerido).replace('.', ',') })); setDudas((p) => { const q = { ...p }; delete q[item.id]; return q }) }}
+                                  onClick={() => { const d = dudas[item.id]; setInputs((p) => ({ ...p, [item.id]: d.sugerido === null ? '' : String(d.sugerido).replace('.', ',') })); setDudas((p) => { const q = { ...p }; delete q[item.id]; return q }) }}
                                   className="rounded-full bg-[#006d5a] px-3 py-1 text-[11.5px] font-bold text-white"
                                 >
-                                  Eran gramos: poner {String(dudas[item.id].sugerido).replace('.', ',')} {item.unit}
+                                  {dudas[item.id].sugerido === null ? 'Corregir el número' : `Eran gramos: poner ${String(dudas[item.id].sugerido).replace('.', ',')} ${item.unit}`}
                                 </button>
                                 <button type="button" onClick={() => void saveCount(item, true)} className="rounded-full bg-white px-3 py-1 text-[11.5px] font-bold text-[#9a6418] ring-1 ring-[#e8c98f]">
                                   Sí, son {raw} {nombreUnidad(item.unit)}
