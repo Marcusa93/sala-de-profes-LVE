@@ -17,7 +17,7 @@ export type NextShift = {
 }
 
 // ---------------------------------------------------------------------------
-// Hook — next upcoming shift for a user
+// Hook — próximos turnos de una persona, desde hoy (puede tener dos el mismo día)
 // ---------------------------------------------------------------------------
 
 export function useNextShift(userId: string | undefined, todayStr: string) {
@@ -32,10 +32,9 @@ export function useNextShift(userId: string | undefined, todayStr: string) {
         .gte('shift_date', todayStr)
         .order('shift_date', { ascending: true })
         .order('start_time', { ascending: true })
-        .limit(1)
-        .maybeSingle()
+        .limit(6)
       if (error) throw error
-      return data as NextShift | null
+      return (data ?? []) as NextShift[]
     },
     {
       revalidateOnFocus: true,
@@ -43,5 +42,5 @@ export function useNextShift(userId: string | undefined, todayStr: string) {
     },
   )
 
-  return { nextShift: data ?? null, error, isLoading, mutate }
+  return { turnos: data ?? [], nextShift: data?.[0] ?? null, error, isLoading, mutate }
 }

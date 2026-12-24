@@ -33,6 +33,7 @@ import { useProfileContext } from '@/lib/hooks/use-profile'
 import { mustClockIn, puestoDe } from '@/lib/roles'
 import { errorToast } from '@/lib/toast-helpers'
 import { createClient } from '@/lib/supabase/client'
+import { horario, porHora, turnoDelFichaje } from '@/lib/turnos/turnos-dia'
 import { SWR_KEYS } from '@/lib/swr/keys'
 import { ROLES } from '@/lib/constants'
 import { ETIQUETA_AUSENCIA, MOTIVOS_AUSENCIA, type Ausencia, type MotivoAusencia } from '@/lib/attendance/ausencias'
@@ -65,8 +66,8 @@ type EmployeeAttendance = {
   hasShiftToday: boolean
   /** Motivo anotado por el encargado si tenía turno y no fichó */
   ausencia: Ausencia | null
-  shiftStart?: string
-  shiftEnd?: string
+  /** Los turnos de ese día (pueden ser dos: turno cortado) */
+  turnos: { start_time: string; end_time: string }[]
   /** Nombre de quien autorizó las horas de más (o corrigió la salida) */
   nombreAutorizo?: string | null
 }
@@ -131,37 +132,36 @@ export default function EquipoPage() {
         supabase.from('profiles').select('*').eq('is_active', true).order('first_name'),
         // Con quién y cuándo autorizó horas de más; si la base todavía no tiene
         // esas columnas (migración sin correr), sin ellas para no romper Equipo
-        supabase.from('attendance_logs').select('id, user_id, clock_in_at, clock_out_at, status, clock_out_type, edited_by, extra_autorizada_por, extra_autorizada_at').eq('operative_date', dateStr)
+        supabase.from('attendance_logs').select('id, user_id, clock_in_at, clock_out_at, status, clock_out_type, edited_by, extra_autorizada_por, extra_autorizada_at').eq('operative_date', dateStr).order('clock_in_at')
           .then(async (r) => (r.error
-            ? await supabase.from('attendance_logs').select('id, user_id, clock_in_at, clock_out_at, status, clock_out_type, edited_by').eq('operative_date', dateStr)
+            ? await supabase.from('attendance_logs').select('id, user_id, clock_in_at, clock_out_at, status, clock_out_type, edited_by').eq('operative_date', dateStr).order('clock_in_at')
             : r)),
         supabase.from('shifts').select('user_id, start_time, end_time').eq('shift_date', dateStr),
         // Solo encargados/socios pueden verlas; al resto le responde 403 y queda vacío
         fetch(`/api/admin/ausencias?desde=${dateStr}`).then((r) => (r.ok ? r.json() : { ausencias: [] })).catch(() => ({ ausencias: [] })),
       ])
       const ausenciaMap = new Map(((ausenciasRes.ausencias ?? []) as Ausencia[]).map((a) => [a.user_id, a]))
+      // Con dos fichajes en el día queda el último (van ordenados por entrada)
       const attendanceMap = new Map(
         (attendanceRes.data ?? []).map((a) => [a.user_id, a as AttendanceRecord]),
       )
-      const shiftMap = new Map(
-        (shiftsRes.data ?? []).map((s) => [s.user_id, s]),
-      )
+      const shiftMap = new Map<string, { start_time: string; end_time: string }[]>()
+      for (const s of shiftsRes.data ?? []) shiftMap.set(s.user_id, [...(shiftMap.get(s.user_id) ?? []), s])
       const nombrePor = new Map((profilesRes.data ?? []).map((p) => [p.id, `${p.first_name} ${p.last_name}`.trim()]))
       // Excluir perfiles que no fichan (los socios)
       return (profilesRes.data ?? [])
         .filter((p) => mustClockIn(p as Profile))
         .map((p) => {
-          const shift = shiftMap.get(p.id)
+          const turnos = shiftMap.get(p.id) ?? []
           const att = attendanceMap.get(p.id) ?? null
           const quien = att?.extra_autorizada_por ?? (att?.clock_out_type === 'edited' ? att.edited_by : null)
           return {
             profile: p as Profile,
             attendance: att,
             nombreAutorizo: quien ? nombrePor.get(quien) ?? 'un encargado' : null,
-            hasShiftToday: !!shift,
+            hasShiftToday: turnos.length > 0,
             ausencia: ausenciaMap.get(p.id) ?? null,
-            shiftStart: shift?.start_time,
-            shiftEnd: shift?.end_time,
+            turnos,
           }
         }) as EmployeeAttendance[]
     },
@@ -541,9 +541,13 @@ export default function EquipoPage() {
                         {getRoleBadge(puestoDe(ea.profile))}
                       </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-[#a39e97]">
-                        {ea.hasShiftToday && ea.shiftStart && ea.shiftEnd && (
-                          <span className="rounded-md bg-[#f3efe9] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#6b5d52]">
-                            {ea.shiftStart.slice(0, 5)}–{ea.shiftEnd.slice(0, 5)}
+                        {ea.hasShiftToday && (
+                          <span className="flex shrink-0 flex-col items-start gap-0.5">
+                            {porHora(ea.turnos).map((t) => (
+                              <span key={t.start_time} className="whitespace-nowrap rounded-md bg-[#f3efe9] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#6b5d52]">
+                                {horario(t)}
+                              </span>
+                            ))}
                           </span>
                         )}
                         {ea.attendance ? (
@@ -892,9 +896,11 @@ function FranjaHorasDeMas({ ea, fecha, esHoy, esYo, ocupado, onAutorizar }: {
   onAutorizar: (quitar: boolean) => void
 }) {
   const a = ea.attendance
-  if (!a || !ea.hasShiftToday || !ea.shiftStart || !ea.shiftEnd) return null
-  const fin = finDelTurno(fecha, ea.shiftStart, ea.shiftEnd)
-  const min = minutosDeMas(fecha, ea.shiftStart, ea.shiftEnd, a.clock_out_at)
+  // Con turno cortado, las horas de más son las del turno de ese fichaje
+  const turno = a ? turnoDelFichaje(ea.turnos, fecha, a.clock_in_at) : null
+  if (!a || !turno) return null
+  const fin = finDelTurno(fecha, turno.start_time, turno.end_time)
+  const min = minutosDeMas(fecha, turno.start_time, turno.end_time, a.clock_out_at)
   const finTxt = horaAR(fin)
   const quien = ea.nombreAutorizo ?? 'un encargado'
 

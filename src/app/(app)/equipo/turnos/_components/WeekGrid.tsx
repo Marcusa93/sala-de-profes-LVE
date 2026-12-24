@@ -5,6 +5,7 @@ import { es } from 'date-fns/locale/es'
 import { Trash2 } from 'lucide-react'
 import { ROLES } from '@/lib/constants'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { porHora } from '@/lib/turnos/turnos-dia'
 import { CalendarDays } from 'lucide-react'
 import type { ShiftCardData } from '@/components/shifts/ShiftCard'
 import type { AppRole } from '@/types/database'
@@ -35,7 +36,8 @@ export function WeekGrid({ weekDays, employees, shifts, onEditShift, onDeleteShi
   const employeesWithShifts = employees.filter(emp => emp.role !== 'socio').map(emp => {
     const weekShifts = weekDays.map(day => {
       const dayStr = format(day, 'yyyy-MM-dd')
-      return shifts.find(s => s.user_id === emp.id && s.shift_date === dayStr) ?? null
+      // Todos los del día: con turno cortado son dos (antes salía solo el primero)
+      return porHora(shifts.filter(s => s.user_id === emp.id && s.shift_date === dayStr))
     })
     return { ...emp, weekShifts }
   })
@@ -107,10 +109,10 @@ export function WeekGrid({ weekDays, employees, shifts, onEditShift, onDeleteShi
                       </div>
                       <span className="truncate text-xs font-medium text-[#3d2c24]">{emp.first_name}</span>
                     </div>
-                    {emp.weekShifts.map((shift, i) => {
+                    {emp.weekShifts.map((delDia, i) => {
                       const day = weekDays[i]!
                       const isToday = isSameDay(day, new Date())
-                      if (!shift) {
+                      if (delDia.length === 0) {
                         return (
                           <div
                             key={day.toISOString()}
@@ -121,32 +123,38 @@ export function WeekGrid({ weekDays, employees, shifts, onEditShift, onDeleteShi
                           </div>
                         )
                       }
-                      const time = `${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)}`
-                      const isDescanso = shift.notes?.toLowerCase().includes('descanso')
                       return (
-                        <div
-                          key={day.toISOString()}
-                          className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-lg px-1 py-1.5 transition-colors hover:ring-[#006d5a]/50 ${
-                            isDescanso ? 'bg-[#f3efe9] text-[#a39e97]' : isToday ? 'bg-[#e8f5f1] ring-1 ring-[#006d5a]/30' : 'bg-white ring-1 ring-[#ebe6df]'
-                          }`}
-                          onClick={() => onEditShift(shift)}
-                        >
-                          {isDescanso ? (
-                            <span className="text-[10px] font-medium">Desc.</span>
-                          ) : (
-                            <span className="text-[10px] font-bold tabular-nums text-[#3d2c24]">{time}</span>
-                          )}
-                          {!isDescanso && shift.shift_role && shift.shift_role !== emp.role && (
-                            <span className="mt-0.5 rounded px-1 text-[9px] font-bold" style={{ color: ROLES[shift.shift_role]?.color ?? '#b0762a', backgroundColor: ROLES[shift.shift_role]?.bg ?? '#fdf6ec' }}>
-                              {ROLES[shift.shift_role]?.label ?? shift.shift_role}
-                            </span>
-                          )}
-                          <button
-                            className="absolute -right-1 -top-1 hidden size-4 items-center justify-center rounded-full bg-[#ea504c] text-white shadow-sm group-hover:flex"
-                            onClick={(e) => { e.stopPropagation(); onDeleteShift(shift) }}
-                          >
-                            <Trash2 className="size-2.5" />
-                          </button>
+                        <div key={day.toISOString()} className="flex flex-col gap-1">
+                          {delDia.map(shift => {
+                          const time = `${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)}`
+                          const isDescanso = shift.notes?.toLowerCase().includes('descanso')
+                          return (
+                            <div
+                              key={shift.id}
+                              className={`group relative flex flex-1 cursor-pointer flex-col items-center justify-center rounded-lg px-1 py-1.5 transition-colors hover:ring-[#006d5a]/50 ${
+                                isDescanso ? 'bg-[#f3efe9] text-[#a39e97]' : isToday ? 'bg-[#e8f5f1] ring-1 ring-[#006d5a]/30' : 'bg-white ring-1 ring-[#ebe6df]'
+                              }`}
+                              onClick={() => onEditShift(shift)}
+                            >
+                              {isDescanso ? (
+                                <span className="text-[10px] font-medium">Desc.</span>
+                              ) : (
+                                <span className="text-[10px] font-bold tabular-nums text-[#3d2c24]">{time}</span>
+                              )}
+                              {!isDescanso && shift.shift_role && shift.shift_role !== emp.role && (
+                                <span className="mt-0.5 rounded px-1 text-[9px] font-bold" style={{ color: ROLES[shift.shift_role]?.color ?? '#b0762a', backgroundColor: ROLES[shift.shift_role]?.bg ?? '#fdf6ec' }}>
+                                  {ROLES[shift.shift_role]?.label ?? shift.shift_role}
+                                </span>
+                              )}
+                              <button
+                                className="absolute -right-1 -top-1 hidden size-4 items-center justify-center rounded-full bg-[#ea504c] text-white shadow-sm group-hover:flex"
+                                onClick={(e) => { e.stopPropagation(); onDeleteShift(shift) }}
+                              >
+                                <Trash2 className="size-2.5" />
+                              </button>
+                            </div>
+                          )
+                          })}
                         </div>
                       )
                     })}
@@ -174,15 +182,16 @@ export function WeekGrid({ weekDays, employees, shifts, onEditShift, onDeleteShi
                 <div key={emp.id} className="mb-2 rounded-xl bg-white p-3 ring-1 ring-[#ebe6df]">
                   <p className="text-sm font-semibold text-[#3d2c24]">{emp.first_name} {emp.last_name}</p>
                   <div className="mt-2 grid grid-cols-7 gap-1">
-                    {emp.weekShifts.map((shift, i) => {
+                    {emp.weekShifts.map((delDia, i) => {
                       const day = weekDays[i]!
                       const isToday = isSameDay(day, new Date())
                       const dayLabel = format(day, 'EEE', { locale: es }).slice(0, 2).toUpperCase()
                       return (
                         <div key={day.toISOString()} className="text-center">
                           <p className={`text-[9px] font-semibold ${isToday ? 'text-[#006d5a]' : 'text-[#a39e97]'}`}>{dayLabel}</p>
-                          {shift ? (
+                          {delDia.length > 0 ? delDia.map(shift => (
                             <button
+                              key={shift.id}
                               onClick={() => onEditShift(shift)}
                               className={`mt-0.5 w-full rounded-md px-0.5 py-1 text-[9px] font-bold tabular-nums ${
                                 shift.notes?.toLowerCase().includes('descanso') ? 'bg-[#f3efe9] text-[#a39e97]' : isToday ? 'bg-[#e8f5f1] text-[#006d5a]' : 'bg-[#faf8f5] text-[#3d2c24]'
@@ -193,7 +202,7 @@ export function WeekGrid({ weekDays, employees, shifts, onEditShift, onDeleteShi
                                 <span className="block text-[10px] leading-none" title={ROLES[shift.shift_role]?.label}>{ROLES[shift.shift_role]?.emoji}</span>
                               )}
                             </button>
-                          ) : (
+                          )) : (
                             <button
                               type="button"
                               onClick={() => onCreateForSlot(emp.id, day, emp.role)}

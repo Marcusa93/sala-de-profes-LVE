@@ -19,6 +19,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { useMyAttendance } from '@/lib/hooks/use-attendance'
 import { useNextShift } from '@/lib/hooks/use-shifts'
+import { horario, textoHorarios, turnosQueQuedan } from '@/lib/turnos/turnos-dia'
 import { useDashboardData } from '@/lib/hooks/use-dashboard'
 import { DashboardSkeleton } from '@/components/ui/skeleton'
 import { AnnouncementPopup } from '@/components/notifications/AnnouncementPopup'
@@ -80,7 +81,7 @@ export default function DashboardPage() {
 
   // SWR hooks — cada uno con su cache, dedup y revalidación en background
   const { record: todayAttendance } = useMyAttendance(profile?.id)
-  const { nextShift } = useNextShift(profile?.id, todayStr)
+  const { turnos, nextShift } = useNextShift(profile?.id, todayStr)
   const { data: dashData, isLoading: dashLoading, error: dashError, mutate: refreshDash } = useDashboardData(
     profile?.id,
     todayStr,
@@ -124,8 +125,10 @@ export default function DashboardPage() {
   const isInProgress = !!todayAttendance && !todayAttendance.clock_out_at
   const statusColor = isCompleted ? '#006d5a' : isInProgress ? '#d4943a' : '#ebe6df'
 
-  // Turno de HOY (useNextShift arranca desde hoy: si coincide la fecha, es el de hoy)
-  const todayShift = nextShift && nextShift.shift_date === todayStr ? nextShift : null
+  // Turnos de HOY (useNextShift arranca desde hoy). Pueden ser dos: con turno
+  // cortado, después de cumplir el primero se avisa el que falta
+  const todayShifts = turnos.filter((t) => t.shift_date === todayStr)
+  const quedan = todayAttendance ? turnosQueQuedan(todayShifts, todayAttendance.clock_in_at) : []
 
   const managerActions: HomeAction[] = [
     {
@@ -196,20 +199,20 @@ export default function DashboardPage() {
               {isInProgress && todayAttendance
                 ? `En turno desde ${format(new Date(todayAttendance.clock_in_at), 'HH:mm')}`
                 : isCompleted
-                  ? 'Turno cumplido ✓'
-                  : todayShift
-                    ? `Tu turno hoy: ${todayShift.start_time.slice(0, 5)}–${todayShift.end_time.slice(0, 5)}`
+                  ? quedan.length > 0 ? `Te queda el turno de ${textoHorarios(quedan)}` : 'Turno cumplido ✓'
+                  : todayShifts.length > 0
+                    ? `Tu turno hoy: ${textoHorarios(todayShifts)}`
                     : 'Hoy no tenés turno'}
             </p>
             <p className="mt-1.5 text-xs text-white/75">
               {isInProgress
-                ? 'Acordate de marcar el egreso al terminar'
+                ? `Acordate de marcar el egreso al terminar${quedan.length > 0 ? `. Después tenés ${textoHorarios(quedan)}` : ''}`
                 : isCompleted && todayAttendance?.clock_out_at
-                  ? `Saliste a las ${format(new Date(todayAttendance.clock_out_at), 'HH:mm')}`
-                  : todayShift
+                  ? `Saliste a las ${format(new Date(todayAttendance.clock_out_at), 'HH:mm')}${quedan.length > 0 ? '. Volvé a fichar al llegar' : ''}`
+                  : todayShifts.length > 0
                     ? 'Fichá al llegar para dejarlo registrado'
                     : nextShift
-                      ? `Próximo: ${format(new Date(nextShift.shift_date + 'T12:00:00'), 'EEEE d MMM', { locale: es })} · ${nextShift.start_time.slice(0, 5)}–${nextShift.end_time.slice(0, 5)}`
+                      ? `Próximo: ${format(new Date(nextShift.shift_date + 'T12:00:00'), 'EEEE d MMM', { locale: es })} · ${horario(nextShift)}`
                       : 'Sin turnos asignados esta semana'}
             </p>
           </div>

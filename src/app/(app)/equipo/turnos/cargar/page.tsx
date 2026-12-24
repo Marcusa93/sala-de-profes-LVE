@@ -8,6 +8,9 @@
 // El rol del turno viene marcado con el de la persona; si ese día trabaja de
 // otra cosa (Luján de barista, Ignacio de encargado) se toca el rol y listo.
 // Los socios no usan turnos: no aparecen.
+// Turno cortado: un día puede tener más de un turno. Se ven todos y, al tocar
+// el día, se elige cuál cambiar o se agrega otro (antes el segundo pisaba al
+// primero y no se veía; 22/12/2026, La 24).
 // ---------------------------------------------------------------------------
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
@@ -22,6 +25,7 @@ import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { useProfileContext } from '@/lib/hooks/use-profile'
 import { isManagerOrAbove, puestoDe } from '@/lib/roles'
+import { horario, porHora } from '@/lib/turnos/turnos-dia'
 import { logAuditClient } from '@/lib/audit'
 import { LoadingState } from '@/components/ui/LoadingState'
 import { FadeIn } from '@/components/ui/motion'
@@ -71,7 +75,7 @@ export default function CargarTurnosPage() {
   const [copying, setCopying] = useState(false)
   const [notifying, setNotifying] = useState(false)
   const [openEmployee, setOpenEmployee] = useState<string | null>(null)
-  const [pickerCell, setPickerCell] = useState<{ userId: string; date: string } | null>(null)
+  const [pickerCell, setPickerCell] = useState<{ userId: string; date: string; shiftId: string | null } | null>(null)
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   const [pickerRole, setPickerRole] = useState<AppRole>('runner')
@@ -119,18 +123,19 @@ export default function CargarTurnosPage() {
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
-  const shiftFor = useCallback(
-    (userId: string, date: string) => shifts.find(s => s.user_id === userId && s.shift_date === date) ?? null,
+  const shiftsFor = useCallback(
+    (userId: string, date: string) => porHora(shifts.filter(s => s.user_id === userId && s.shift_date === date)),
     [shifts],
   )
 
   // --- Acciones por celda: tocar ficha = guardar al instante ---
 
-  async function setShift(userId: string, date: string, start: string, end: string, role: AppRole, cerrar = true) {
+  /** shiftId: el turno que se cambia; null = uno nuevo (el primero del día u otro más) */
+  async function setShift(userId: string, date: string, shiftId: string | null, start: string, end: string, role: AppRole, cerrar = true) {
     if (!profile) return
     setSavingCell(true)
     try {
-      const existing = shiftFor(userId, date)
+      const existing = shiftId ? shifts.find(s => s.id === shiftId) : null
       if (existing) {
         const { error } = await supabase.from('shifts')
           .update({ start_time: start, end_time: end, shift_role: role })
@@ -159,8 +164,8 @@ export default function CargarTurnosPage() {
     }
   }
 
-  async function clearShift(userId: string, date: string) {
-    const existing = shiftFor(userId, date)
+  async function clearShift(shiftId: string | null) {
+    const existing = shiftId ? shifts.find(s => s.id === shiftId) : null
     if (!existing) { setPickerCell(null); return }
     setSavingCell(true)
     try {
@@ -360,17 +365,20 @@ export default function CargarTurnosPage() {
                     <div className="space-y-1 border-t border-[#ebe6df]/60 px-3 py-2">
                       {weekDays.map(day => {
                         const dateStr = format(day, 'yyyy-MM-dd')
-                        const shift = shiftFor(emp.id, dateStr)
+                        const delDia = shiftsFor(emp.id, dateStr)
                         const isPicking = pickerCell?.userId === emp.id && pickerCell?.date === dateStr
+                        // El turno que se está cambiando (null = se agrega uno)
+                        const shift = isPicking ? delDia.find(s => s.id === pickerCell.shiftId) ?? null : null
+                        const elegir = (s: Shift | null) => {
+                          setPickerCell({ userId: emp.id, date: dateStr, shiftId: s?.id ?? null })
+                          setCustomStart(s ? hhmm(s.start_time) : '')
+                          setCustomEnd(s ? hhmm(s.end_time) : '')
+                          setPickerRole(s?.shift_role ?? emp.role)
+                        }
                         return (
                           <div key={dateStr}>
                             <button
-                              onClick={() => {
-                                setPickerCell(isPicking ? null : { userId: emp.id, date: dateStr })
-                                setCustomStart(shift ? hhmm(shift.start_time) : '')
-                                setCustomEnd(shift ? hhmm(shift.end_time) : '')
-                                setPickerRole(shift?.shift_role ?? emp.role)
-                              }}
+                              onClick={() => { if (isPicking) setPickerCell(null); else elegir(delDia[0] ?? null) }}
                               className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
                                 isPicking ? 'bg-[#e8f5f1] ring-1 ring-[#006d5a]/30' : 'hover:bg-[#faf8f5]'
                               }`}
@@ -378,16 +386,20 @@ export default function CargarTurnosPage() {
                               <span className="text-xs font-medium capitalize text-[#3d2c24]">
                                 {format(day, 'EEE d', { locale: es })}
                               </span>
-                              {shift ? (
-                                <span className="flex items-center gap-1">
-                                  {shift.shift_role !== emp.role && (
-                                    <span className="rounded-full bg-[#fdf6ec] px-2 py-1 text-[10px] font-bold text-[#b0762a]">
-                                      {ROL_CORTO[shift.shift_role] ?? shift.shift_role}
+                              {delDia.length > 0 ? (
+                                <span className="flex flex-wrap items-center justify-end gap-1">
+                                  {delDia.map(s => (
+                                    <span key={s.id} className="flex items-center gap-1">
+                                      {s.shift_role !== emp.role && (
+                                        <span className="rounded-full bg-[#fdf6ec] px-2 py-1 text-[10px] font-bold text-[#b0762a]">
+                                          {ROL_CORTO[s.shift_role] ?? s.shift_role}
+                                        </span>
+                                      )}
+                                      <span className="rounded-full bg-[#e8f5f1] px-2.5 py-1 text-[11px] font-bold text-[#006d5a]">
+                                        {horario(s)}
+                                      </span>
                                     </span>
-                                  )}
-                                  <span className="rounded-full bg-[#e8f5f1] px-2.5 py-1 text-[11px] font-bold text-[#006d5a]">
-                                    {hhmm(shift.start_time)}–{hhmm(shift.end_time)}
-                                  </span>
+                                  ))}
                                 </span>
                               ) : (
                                 <span className="flex items-center gap-1 rounded-full bg-[#f3efe9] px-2.5 py-1 text-[11px] font-semibold text-[#a39e97]">
@@ -398,6 +410,35 @@ export default function CargarTurnosPage() {
 
                             {isPicking && (
                               <div className="mt-1 space-y-2 rounded-xl bg-[#faf8f5] p-2.5">
+                                {/* Turno cortado: cuál se cambia, o agregar otro */}
+                                {delDia.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="mr-0.5 text-[10px] font-semibold text-[#a39e97]">Turno</span>
+                                    {delDia.map(s => (
+                                      <button
+                                        key={s.id}
+                                        type="button"
+                                        disabled={savingCell}
+                                        onClick={() => elegir(s)}
+                                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-50 ${
+                                          shift?.id === s.id ? 'bg-[#006d5a] text-white' : 'bg-white text-[#006d5a] ring-1 ring-[#ebe6df]'
+                                        }`}
+                                      >
+                                        {horario(s)}
+                                      </button>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      disabled={savingCell}
+                                      onClick={() => elegir(null)}
+                                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-50 ${
+                                        shift ? 'bg-white text-[#7d6c64] ring-1 ring-[#ebe6df]' : 'bg-[#006d5a] text-white'
+                                      }`}
+                                    >
+                                      + Otro turno
+                                    </button>
+                                  </div>
+                                )}
                                 {/* Rol de ese día: viene marcado el de la persona */}
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span className="mr-0.5 text-[10px] font-semibold text-[#a39e97]">Trabaja de</span>
@@ -408,7 +449,7 @@ export default function CargarTurnosPage() {
                                       onClick={() => {
                                         setPickerRole(r)
                                         // Si ya tiene turno, el cambio de rol se guarda al toque
-                                        if (shift && r !== shift.shift_role) void setShift(emp.id, dateStr, shift.start_time, shift.end_time, r, false)
+                                        if (shift && r !== shift.shift_role) void setShift(emp.id, dateStr, shift.id, shift.start_time, shift.end_time, r, false)
                                       }}
                                       className={`rounded-full px-2 py-1 text-[10px] font-bold transition-all active:scale-95 disabled:opacity-50 ${
                                         pickerRole === r ? 'bg-[#3d2c24] text-white' : 'bg-white text-[#7d6c64] ring-1 ring-[#ebe6df]'
@@ -423,19 +464,22 @@ export default function CargarTurnosPage() {
                                     <button
                                       key={presetLabel(p)}
                                       disabled={savingCell}
-                                      onClick={() => setShift(emp.id, dateStr, p.start, p.end, pickerRole)}
+                                      onClick={() => setShift(emp.id, dateStr, shift?.id ?? null, p.start, p.end, pickerRole)}
                                       className="rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-[#3d2c24] ring-1 ring-[#ebe6df] transition-all hover:ring-[#006d5a] active:scale-95 disabled:opacity-50"
                                     >
                                       {presetLabel(p)}
                                     </button>
                                   ))}
-                                  <button
-                                    disabled={savingCell}
-                                    onClick={() => clearShift(emp.id, dateStr)}
-                                    className="flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-[#ea504c] ring-1 ring-[#f3d0cf] active:scale-95 disabled:opacity-50"
-                                  >
-                                    <Trash2 className="size-3" /> Descanso
-                                  </button>
+                                  {/* Agregando otro turno no hay nada que borrar */}
+                                  {(shift || delDia.length === 0) && (
+                                    <button
+                                      disabled={savingCell}
+                                      onClick={() => clearShift(shift?.id ?? null)}
+                                      className="flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-[#ea504c] ring-1 ring-[#f3d0cf] active:scale-95 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="size-3" /> {delDia.length > 1 ? 'Borrar este turno' : 'Descanso'}
+                                    </button>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-1.5">
                                   <input
@@ -451,7 +495,7 @@ export default function CargarTurnosPage() {
                                   />
                                   <button
                                     disabled={savingCell || !customStart || !customEnd}
-                                    onClick={() => setShift(emp.id, dateStr, customStart, customEnd, pickerRole)}
+                                    onClick={() => setShift(emp.id, dateStr, shift?.id ?? null, customStart, customEnd, pickerRole)}
                                     className="rounded-lg bg-[#006d5a] p-2 text-white active:scale-95 disabled:opacity-40"
                                   >
                                     {savingCell ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
