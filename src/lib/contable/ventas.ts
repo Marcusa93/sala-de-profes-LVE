@@ -5,9 +5,10 @@ import { NOMBRE_LOCAL, type LocalFudo } from './cruce'
 // ---------------------------------------------------------------------------
 // Contable · Ventas: lo vendido en Fudo contra lo facturado en ARCA (Marco, 13/12)
 // ---------------------------------------------------------------------------
-// El libro IVA Ventas sale de ARCA (Mis Comprobantes Emitidos, en Impositivo):
-// Fudo no da el número de factura ni el CAE de cada venta. Acá se cruzan los
-// dos para ver qué se vendió y no se facturó, o al revés.
+// El libro IVA Ventas sale de ARCA (Mis Comprobantes Emitidos, en Impositivo).
+// Fudo dice además qué comprobante tiene cada venta (tipo, número, CAE e IVA):
+// de ahí sale lo facturado y sin facturar de cada día, sin esperar a ARCA
+// (Joaquín, 24/12). ARCA sigue siendo el control del mes.
 //
 // Cada local factura con su punto de venta (lib/iva/reglas). El punto de venta
 // 1 (factura en línea, manual) no es de ningún Fudo: se muestra aparte.
@@ -27,13 +28,60 @@ export const TOLERANCIA_MES = { pesos: 1000, porcentaje: 1 }
 /** Diferencia de un día que se marca: más de $5.000 y más del 5 % de lo vendido ese día */
 export const TOLERANCIA_DIA = { pesos: 5000, porcentaje: 5 }
 
+/** Un comprobante emitido desde Fudo y aceptado por ARCA (tiene CAE) */
+export type ComprobanteVenta = {
+  /** Código de ARCA: 6 = Factura B… */
+  tipo: number
+  desc: string
+  pv: number
+  numero: number
+  /** Fecha del comprobante: puede ser el día siguiente al de la venta */
+  fecha: string
+  total: number
+  iva: number
+  cae: string
+}
+
 /** Una venta cerrada de Fudo, ya reducida a lo que hace falta acá */
 export type VentaFudo = {
+  id: string
+  /** Cuándo se abrió, hora de Argentina ('AAAA-MM-DD HH:MM') */
+  abierta: string
   /** Día operativo (corte 06:00) */
   dia: string
   canal: CanalVenta
   total: number
   pagos: { medio: string; importe: number }[]
+  comprobantes: ComprobanteVenta[]
+}
+
+/** Lo facturado de una venta: facturas y ND suman, NC restan */
+export const facturadoDe = (v: Pick<VentaFudo, 'comprobantes'>) => r2(v.comprobantes.reduce((n, c) => n + signo(c.tipo, c.desc) * c.total, 0))
+export const ivaDe = (v: Pick<VentaFudo, 'comprobantes'>) => r2(v.comprobantes.reduce((n, c) => n + signo(c.tipo, c.desc) * c.iva, 0))
+
+/** Ventas con y sin comprobante, según Fudo */
+export type Facturacion = {
+  /** Ventas con comprobante, y lo facturado en ellas */
+  conVentas: number
+  con: number
+  /** Ventas sin comprobante, y lo vendido que no se facturó */
+  sinVentas: number
+  sin: number
+  /** IVA de los comprobantes */
+  iva: number
+}
+
+export function facturacionDe(ventas: Pick<VentaFudo, 'total' | 'comprobantes'>[]): Facturacion {
+  const f = { conVentas: 0, con: 0, sinVentas: 0, sin: 0, iva: 0 }
+  for (const v of ventas) {
+    const facturado = facturadoDe(v)
+    if (v.comprobantes.length) f.conVentas++
+    else f.sinVentas++
+    f.con += facturado
+    f.sin += v.total - facturado
+    f.iva += ivaDe(v)
+  }
+  return { ...f, con: r2(f.con), sin: r2(f.sin), iva: r2(f.iva) }
 }
 
 /** Por dónde se vendió: cada canal tiene su cuenta de ventas en el plan */
@@ -74,6 +122,8 @@ export type DiaVentas = {
   /** Fudo: ventas cerradas de ese día operativo */
   fudo: number
   tickets: number
+  /** Fudo: cuáles tienen comprobante */
+  facturacion: Facturacion
   /** ARCA: facturas y ND − NC con esa fecha, de ese punto de venta */
   arca: number
   comprobantes: number
@@ -88,7 +138,7 @@ export type VentasLocal = {
   pv: number
   /** Ese Fudo no respondió o no está configurado */
   error: string | null
-  fudo: { total: number; tickets: number }
+  fudo: { total: number; tickets: number; facturacion: Facturacion }
   arca: { total: number; comprobantes: number; iva: number }
   diferencia: number
   /** diferencia / lo vendido, en % (null si no se vendió nada) */
@@ -97,6 +147,9 @@ export type VentasLocal = {
   porMedio: MedioVenta[]
   dias: DiaVentas[]
 }
+
+/** Las ventas de un día en un local, una por una */
+export type VentasDelDia = { local: LocalFudo; dia: string; ventas: VentaFudo[] }
 
 export type VentasRespuesta = {
   disponible: true
@@ -132,13 +185,15 @@ export function cruzarLocal(p: {
   error: string | null
 }): VentasLocal {
   const pv = PV_DE_LOCAL[p.local]
-  const dias = new Map<string, DiaVentas>(diasDelMes(p.periodo).map((f) => [f, { fecha: f, fudo: 0, tickets: 0, arca: 0, comprobantes: 0, diferencia: 0, marcar: false }]))
+  const dias = new Map<string, DiaVentas>(diasDelMes(p.periodo).map((f) => [f, { fecha: f, fudo: 0, tickets: 0, facturacion: facturacionDe([]), arca: 0, comprobantes: 0, diferencia: 0, marcar: false }]))
   const medios = new Map<string, MedioVenta>()
+  const delDia = new Map<string, VentaFudo[]>()
   let fudoTotal = 0, tickets = 0
 
   for (const v of p.ventas) {
     const d = dias.get(v.dia)
     if (!d) continue
+    delDia.set(v.dia, [...(delDia.get(v.dia) ?? []), v])
     d.fudo += v.total
     d.tickets++
     fudoTotal += v.total
@@ -168,7 +223,7 @@ export function cruzarLocal(p: {
   const listaDias = [...dias.values()].map((d) => {
     const fudo = r2(d.fudo), arca = r2(d.arca)
     const diferencia = r2(fudo - arca)
-    return { ...d, fudo, arca, diferencia, marcar: (fudo > 0 || arca > 0) && supera(diferencia, fudo, TOLERANCIA_DIA) }
+    return { ...d, fudo, facturacion: facturacionDe(delDia.get(d.fecha) ?? []), arca, diferencia, marcar: (fudo > 0 || arca > 0) && supera(diferencia, fudo, TOLERANCIA_DIA) }
   })
   const diferencia = r2(fudoTotal - arcaTotal)
   return {
@@ -176,7 +231,7 @@ export function cruzarLocal(p: {
     nombre: NOMBRE_LOCAL[p.local],
     pv,
     error: p.error,
-    fudo: { total: r2(fudoTotal), tickets },
+    fudo: { total: r2(fudoTotal), tickets, facturacion: facturacionDe([...delDia.values()].flat()) },
     arca: { total: r2(arcaTotal), comprobantes, iva: r2(arcaIva) },
     diferencia,
     porcentaje: fudoTotal > 0 ? r2((diferencia / fudoTotal) * 100) : null,

@@ -1,20 +1,23 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, Landmark, TrendingUp } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Landmark, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { LoadingState } from '@/components/ui/LoadingState'
 import { nombrePeriodo, periodoAnterior, periodoSiguiente } from '@/lib/iva/reglas'
 import { TOLERANCIA_DIA, type VentasLocal, type VentasRespuesta } from '@/lib/contable/ventas'
 import { fechaCorta, fetcherIva, pesos, pesosRedondo, TARJETA } from '../../iva/_components/formato'
+import { BOTON_EXCEL } from '../contabilidad/_components/Filtros'
+import { DetalleDia } from './_components/DetalleDia'
 
 // ---------------------------------------------------------------------------
 // Contable · Ventas (Marco, 13/12)
 // ---------------------------------------------------------------------------
 // Lo vendido en Fudo en el mes, por medio de pago, contra lo facturado en ARCA
-// por el punto de venta de cada local. El libro IVA Ventas está en Impositivo
+// por el punto de venta de cada local, y cuáles de esas ventas tienen
+// comprobante según Fudo, por día y venta por venta (Joaquín, 24/12). El libro IVA Ventas está en Impositivo
 // (/iva): sale de Mis Comprobantes Emitidos. El cruce está en lib/contable/ventas.
 // ---------------------------------------------------------------------------
 
@@ -24,15 +27,21 @@ const mesDeHoy = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0
 const DIAS_SEMANA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
 const diaSemana = (f: string) => DIAS_SEMANA[new Date(`${f}T12:00:00Z`).getUTCDay()]
 
+/** Sin el $, para que las cinco columnas entren en el celular */
+const sinSigno = (n: number) => Math.round(n).toLocaleString('es-AR')
+const cuantas = (n: number) => `${n} ${n === 1 ? 'venta' : 'ventas'}`
+
 function textoDiferencia(dif: number) {
-  if (Math.abs(dif) < 0.01) return { txt: 'Coincide', cls: 'text-[#006d5a]' }
+  if (Math.abs(dif) < 0.01) return { txt: 'Coincide con ARCA', cls: 'text-[#006d5a]' }
   return dif > 0
-    ? { txt: `${pesos(dif)} sin facturar`, cls: 'text-[#ea504c]' }
-    : { txt: `${pesos(-dif)} facturado de más`, cls: 'text-[#9a6418]' }
+    ? { txt: `Contra ARCA: ${pesos(dif)} sin facturar`, cls: 'text-[#ea504c]' }
+    : { txt: `Contra ARCA: ${pesos(-dif)} facturado de más`, cls: 'text-[#9a6418]' }
 }
 
 function Local({ l, arcaCargado }: { l: VentasLocal; arcaCargado: boolean }) {
   const [verDias, setVerDias] = useState(false)
+  const [abierto, setAbierto] = useState<string | null>(null)
+  const f = l.fudo.facturacion
   const d = textoDiferencia(l.diferencia)
   const diasConMovimiento = l.dias.filter((x) => x.fudo > 0 || x.arca > 0)
   const marcados = diasConMovimiento.filter((x) => x.marcar)
@@ -50,7 +59,7 @@ function Local({ l, arcaCargado }: { l: VentasLocal; arcaCargado: boolean }) {
         <div className="rounded-xl bg-[#faf8f5] px-3 py-2">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-[#a39e97]">Vendido en Fudo</p>
           <p className="text-[15px] font-bold tabular-nums text-[#3d2c24]">{l.error ? '—' : pesosRedondo(l.fudo.total)}</p>
-          <p className="text-[10.5px] text-[#a39e97]">{l.fudo.tickets} ventas cerradas</p>
+          <p className="text-[10.5px] text-[#a39e97]">{cuantas(l.fudo.tickets)} {l.fudo.tickets === 1 ? 'cerrada' : 'cerradas'}</p>
         </div>
         <div className="rounded-xl bg-[#faf8f5] px-3 py-2">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-[#a39e97]">Facturado en ARCA</p>
@@ -58,6 +67,21 @@ function Local({ l, arcaCargado }: { l: VentasLocal; arcaCargado: boolean }) {
           <p className="text-[10.5px] text-[#a39e97]">{arcaCargado ? `${l.arca.comprobantes} comprobantes · IVA ${pesosRedondo(l.arca.iva)}` : 'Falta subir el mes'}</p>
         </div>
       </div>
+
+      {!l.error && l.fudo.tickets > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-xl bg-[#e8f3f0] px-3 py-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#006d5a]">Con comprobante</p>
+            <p className="text-[15px] font-bold tabular-nums text-[#3d2c24]">{pesosRedondo(f.con)}</p>
+            <p className="text-[10.5px] text-[#7d6c64]">{cuantas(f.conVentas)} · IVA {pesosRedondo(f.iva)}</p>
+          </div>
+          <div className="rounded-xl bg-[#fef2f2] px-3 py-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#ea504c]">Sin comprobante</p>
+            <p className="text-[15px] font-bold tabular-nums text-[#3d2c24]">{pesosRedondo(f.sin)}</p>
+            <p className="text-[10.5px] text-[#7d6c64]">{cuantas(f.sinVentas)}{l.fudo.total > 0 && ` · ${Math.round((f.sin / l.fudo.total) * 100)} %`}</p>
+          </div>
+        </div>
+      )}
 
       {arcaCargado && !l.error && (
         <p className={cn('rounded-xl px-3 py-2 text-[12.5px] font-bold', l.marcar ? 'bg-[#fef2f2]' : 'bg-[#e8f3f0]', d.cls)}>
@@ -93,25 +117,39 @@ function Local({ l, arcaCargado }: { l: VentasLocal; arcaCargado: boolean }) {
             <span>{verDias ? 'Ocultar' : 'Ver'}</span>
           </button>
           {verDias && (
-            <table className="mt-1.5 w-full text-[11.5px] text-[#3d2c24]">
+            <table className="mt-1.5 w-full whitespace-nowrap text-[11.5px] text-[#3d2c24]">
               <thead>
                 <tr className="text-[10px] text-[#a39e97]">
                   <th className="py-0.5 text-left font-semibold">Día</th>
-                  <th className="py-0.5 text-right font-semibold">Fudo</th>
-                  <th className="py-0.5 text-right font-semibold">ARCA</th>
-                  <th className="py-0.5 text-right font-semibold">Diferencia</th>
+                  <th className="py-0.5 text-right font-semibold">Vendido</th>
+                  <th className="py-0.5 text-right font-semibold">Con comp.</th>
+                  <th className="py-0.5 text-right font-semibold">Sin comp.</th>
+                  {arcaCargado && <th className="py-0.5 text-right font-semibold">ARCA</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f3efe9]">
                 {diasConMovimiento.map((x) => (
-                  <tr key={x.fecha} className={cn(x.marcar && arcaCargado && 'bg-[#fef2f2]')}>
-                    <td className="py-1 pr-1 whitespace-nowrap">{diaSemana(x.fecha)} {fechaCorta(x.fecha)}</td>
-                    <td className="py-1 text-right tabular-nums">{pesosRedondo(x.fudo)}</td>
-                    <td className="py-1 text-right tabular-nums">{arcaCargado ? pesosRedondo(x.arca) : '—'}</td>
-                    <td className={cn('py-1 text-right font-semibold tabular-nums', x.diferencia > 0 ? 'text-[#ea504c]' : x.diferencia < 0 ? 'text-[#9a6418]' : 'text-[#a39e97]')}>
-                      {arcaCargado ? pesosRedondo(x.diferencia) : ''}
-                    </td>
-                  </tr>
+                  <Fragment key={x.fecha}>
+                    <tr className={cn(x.marcar && arcaCargado && 'bg-[#fef2f2]')}>
+                      <td className="whitespace-nowrap py-1 pr-1">
+                        {x.tickets > 0 ? (
+                          <button type="button" aria-expanded={abierto === x.fecha} onClick={() => setAbierto(abierto === x.fecha ? null : x.fecha)} className="flex items-center gap-0.5 font-semibold text-[#006d5a]">
+                            {diaSemana(x.fecha)} {fechaCorta(x.fecha)}
+                            <ChevronDown className={cn('size-3 transition-transform', abierto === x.fecha && 'rotate-180')} />
+                          </button>
+                        ) : `${diaSemana(x.fecha)} ${fechaCorta(x.fecha)}`}
+                      </td>
+                      <td className="py-1 text-right tabular-nums">{sinSigno(x.fudo)}</td>
+                      <td className="py-1 text-right tabular-nums">{sinSigno(x.facturacion.con)}</td>
+                      <td className={cn('py-1 text-right font-semibold tabular-nums', x.facturacion.sin > 0 ? 'text-[#ea504c]' : 'text-[#a39e97]')}>{sinSigno(x.facturacion.sin)}</td>
+                      {arcaCargado && <td className="py-1 text-right tabular-nums text-[#7d6c64]">{sinSigno(x.arca)}</td>}
+                    </tr>
+                    {abierto === x.fecha && (
+                      <tr>
+                        <td colSpan={arcaCargado ? 5 : 4} className="whitespace-normal pb-2"><DetalleDia local={l.local} dia={x.fecha} /></td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -184,6 +222,8 @@ export default function VentasContablePage() {
           )}
           {data.enCurso && <p className="text-[11.5px] text-[#7d6c64]">El mes todavía no terminó: los números van a cambiar.</p>}
 
+          <a className={BOTON_EXCEL} href={`/api/contable/ventas/${periodo}?formato=excel`}><Download className="size-4" /> Bajar con y sin comprobante en Excel</a>
+
           {data.locales.map((l) => <Local key={l.local} l={l} arcaCargado={data.arcaCargado} />)}
 
           {data.otrosPV.length > 0 && (
@@ -210,6 +250,7 @@ export default function VentasContablePage() {
             <ul className="mt-2 list-disc space-y-1.5 pl-4 leading-snug">
               <li><b>Vendido en Fudo:</b> las ventas cerradas del mes, con descuentos. Cada día va de 06:00 a 05:59.</li>
               <li><b>Facturado en ARCA:</b> facturas y notas de débito menos notas de crédito del punto de venta del local, según Mis Comprobantes Emitidos.</li>
+              <li><b>Con y sin comprobante:</b> sale de Fudo, venta por venta, y no hace falta esperar a ARCA. Cuenta solo los comprobantes que ARCA aceptó. En «Día por día», tocá un día para ver cada venta con su número.</li>
               <li><b>Sin facturar:</b> se vendió más de lo que se facturó. <b>Facturado de más:</b> al revés.</li>
               <li>ARCA usa la fecha del comprobante: lo facturado después de medianoche cae en el día siguiente. Por eso el control que vale es el del mes; en el día por día se marcan solo las diferencias de más de {pesosRedondo(TOLERANCIA_DIA.pesos)} y del {TOLERANCIA_DIA.porcentaje} %.</li>
               <li>El libro IVA Ventas y la declaración del mes están en <b>Impositivo</b>.</li>
