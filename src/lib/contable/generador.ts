@@ -100,6 +100,16 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
     resumen.saltados.push('El mes está cerrado: no se regenera')
     return resumen
   }
+  // Sin las claves del Fudo de La 24 (una computadora de desarrollo) sus gastos y
+  // pagos parecerían borrados y se perderían sus asientos: no se toca nada
+  if (!fudoLa24.configurada()) {
+    const { count, error } = await admin.from('contable_asientos').select('id', { count: 'exact', head: true }).like('origen_id', 'la_24:%')
+    if (error) throw error
+    if (count) {
+      resumen.errores.push('Faltan las claves del Fudo de La 24 en este servidor: no se actualizó ningún asiento')
+      return resumen
+    }
+  }
   const mesCompleto = hasta === ultimoDia(periodo)
   const enRango = (f: string) => f >= desde && f <= hasta
 
