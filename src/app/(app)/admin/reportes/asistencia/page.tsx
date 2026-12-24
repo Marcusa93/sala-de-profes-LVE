@@ -8,6 +8,8 @@ import {
   ChevronDown, ChevronUp, CalendarDays, Timer,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { instanteDe } from '@/lib/attendance/jornada'
+import { turnoDelFichaje } from '@/lib/turnos/turnos-dia'
 import { Skeleton } from '@/components/ui/skeleton'
 import { FadeIn, StaggerList, StaggerItem, AnimatedNumber } from '@/components/ui/motion'
 import { ChartCard } from '@/components/admin/ChartCard'
@@ -201,10 +203,13 @@ export default function AsistenciaReportPage() {
 
       if ((log.status === 'open' || log.status === 'missing_checkout') && !log.clock_out_at) e.missing++
 
-      // Punctuality check against scheduled shift
-      const shift = shifts.find((s) => s.user_id === log.user_id && s.shift_date === log.operative_date)
+      // Puntualidad contra el turno de ese fichaje. Con turno cortado, la entrada
+      // de la tarde se compara con el turno de la tarde (antes, con el de la
+      // mañana: contaba tarde a quien entraba en hora)
+      const delDia = shifts.filter((s) => s.user_id === log.user_id && s.shift_date === log.operative_date)
+      const shift = turnoDelFichaje(delDia, log.operative_date, log.clock_in_at)
       if (shift) {
-        const shiftStart = new Date(`${log.operative_date}T${shift.start_time}`)
+        const shiftStart = instanteDe(log.operative_date, shift.start_time)
         const clockIn = parseISO(log.clock_in_at)
         const diffMin = differenceInMinutes(clockIn, shiftStart)
         if (diffMin <= 15) {
@@ -219,7 +224,8 @@ export default function AsistenciaReportPage() {
       .filter((p) => empMap.has(p.id))
       .map((p) => {
         const e = empMap.get(p.id)!
-        const scheduledDays = shifts.filter((s) => s.user_id === p.id).length
+        // Días, no turnos: con turno cortado son dos turnos el mismo día
+        const scheduledDays = new Set(shifts.filter((s) => s.user_id === p.id).map((s) => s.shift_date)).size
         const totalChecks = e.onTime + e.late
         return {
           profile: p,
