@@ -109,7 +109,7 @@ export function sinMontos(r: AskResult): AskResult {
 const PLAN_SCHEMA = `{
   "entity": "stock" | "ventas" | "margen" | "produccion" | "pedidos" | "compras",
   "area": "cocina" | "pasteleria" | "barra" | "descartables" | "limpieza" (opcional),
-  "categoria": string (opcional; para stock es la categoría LVE: carnes, verduras, lacteos, panaderia, bebidas, elaborados, condimentos, frutas, desechables, limpieza, otros; para ventas es el rubro de la carta, ej: cafeteria, pizzas),
+  "categoria": string (opcional; para stock es la categoría LVE: panaderia, carnes, empanadas, lacteos, fiambres, elaborados, verduras, frutas, pasteleria, almacen, condimentos, bebidas, desechables, limpieza, otros; para ventas es el rubro de la carta, ej: cafeteria, pizzas),
   "texto": string (opcional, si pregunta por un insumo o plato puntual),
   "estado": "critico" | "negativo" | "sin_contar" | "sin_proveedor" | "producidos" | "sin_area" | "sin_receta" (opcional),
   "dias": number (opcional, ventana temporal; por defecto 30),
@@ -515,7 +515,7 @@ async function runVentas(admin: SupabaseClient, plan: QueryPlan): Promise<AskRes
     note: [
       filtroVentas.aviso,
       avisoCategoria,
-      'Facturado = cantidad × precio unitario de cada línea en Fudo; las líneas sin precio (consumo interno y promos) quedan afuera.',
+      'Facturado = total de cada línea en Fudo, antes de descuentos; las líneas sin precio (consumo interno y promos) quedan afuera.',
       'El registro de ventas se sincroniza a la madrugada: lo de hoy puede estar incompleto.',
     ].filter(Boolean).join(' '),
     columns: [
