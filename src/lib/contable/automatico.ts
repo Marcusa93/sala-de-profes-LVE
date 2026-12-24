@@ -239,7 +239,7 @@ function queHace(codigo: string, lado: 'debe' | 'haber'): string {
 }
 
 const ORIGEN_EN_PALABRAS: Record<string, string> = {
-  venta_dia: 'Son las ventas cerradas de un día en Fudo, separadas por medio de pago. Lo cobrado entra a la caja, a tarjetas a cobrar o a PedidosYa a cobrar, y del otro lado se registra la venta. El IVA de lo facturado se separa una vez por mes.',
+  venta_dia: 'Son las ventas cerradas de un día en Fudo, separadas por medio de pago. Lo cobrado entra a la caja, a tarjetas a cobrar o a PedidosYa a cobrar, y del otro lado se registra la venta, separada en salón, take away y PedidosYa. El IVA de lo facturado se separa una vez por mes.',
   factura_gasto: 'Es un gasto cargado en Fudo. Del lado del debe va lo que se compró (mercadería o un gasto, según la categoría); del lado del haber, lo que se le debe al proveedor. Si la factura está en ARCA con IVA, el IVA va aparte como crédito fiscal.',
   pago_gasto: 'Es el pago de un gasto de Fudo: baja la deuda con el proveedor y sale la plata de la caja o del banco con que se pagó.',
   imputacion_anticipo: 'Llegó la factura de algo que se le había pagado por adelantado: la orden de pago usa ese anticipo. Baja lo que se le debe al proveedor y baja el anticipo a favor, sin que salga plata.',

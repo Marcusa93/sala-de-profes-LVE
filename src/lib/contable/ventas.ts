@@ -31,8 +31,40 @@ export const TOLERANCIA_DIA = { pesos: 5000, porcentaje: 5 }
 export type VentaFudo = {
   /** Día operativo (corte 06:00) */
   dia: string
+  canal: CanalVenta
   total: number
   pagos: { medio: string; importe: number }[]
+}
+
+/** Por dónde se vendió: cada canal tiene su cuenta de ventas en el plan */
+export type CanalVenta = 'salon' | 'take_away' | 'pedidosya'
+export const CANALES: CanalVenta[] = ['salon', 'take_away', 'pedidosya']
+export const NOMBRE_CANAL: Record<CanalVenta, string> = { salon: 'Salón', take_away: 'Take away', pedidosya: 'PedidosYa' }
+
+const ES_PEDIDOS_YA = /pedidos\s*ya/i
+
+/**
+ * El canal de una venta. En Fudo los pedidos de PedidosYa entran como «para
+ * llevar» (TAKEAWAY), y algunos se cobran en efectivo: se reconocen por el
+ * medio de pago o por la categoría PEDIDOS YA de sus productos, igual que en
+ * Ventas (lib/ventas/aggregate). Si Fudo no dice cómo se vendió, es salón.
+ */
+export function canalDeVenta(v: { saleType: string; medios: string[]; categorias: string[] }): CanalVenta {
+  if (v.medios.some((m) => ES_PEDIDOS_YA.test(m)) || v.categorias.some((c) => ES_PEDIDOS_YA.test(c))) return 'pedidosya'
+  return v.saleType === 'TAKEAWAY' || v.saleType === 'DELIVERY' ? 'take_away' : 'salon'
+}
+
+/** Lo cobrado por medio de pago (adónde entró la plata) y, dentro de cada uno, por canal (qué se vendió) */
+export function cobradoPorMedio(ventas: Pick<VentaFudo, 'canal' | 'pagos'>[]): Map<string, Record<CanalVenta, number>> {
+  const medios = new Map<string, Record<CanalVenta, number>>()
+  for (const v of ventas) {
+    for (const p of v.pagos) {
+      const m = medios.get(p.medio) ?? { salon: 0, take_away: 0, pedidosya: 0 }
+      m[v.canal] += p.importe
+      medios.set(p.medio, m)
+    }
+  }
+  return medios
 }
 
 export type MedioVenta = { medio: string; total: number; tickets: number }

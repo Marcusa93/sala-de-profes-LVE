@@ -4,7 +4,7 @@ import { fudoLa24, type CuentaFudo } from '@/lib/fudo/cuenta'
 import { fechaOperativa } from '@/lib/attendance/jornada'
 import { leerComprobantes, leerPeriodo } from '@/lib/iva/servidor'
 import { NOMBRE_LOCAL, type LocalFudo } from './cruce'
-import { cruzarLocal, otrosPuntosDeVenta, type VentaFudo, type VentasRespuesta } from './ventas'
+import { canalDeVenta, cruzarLocal, otrosPuntosDeVenta, type VentaFudo, type VentasRespuesta } from './ventas'
 
 // ---------------------------------------------------------------------------
 // Contable · Ventas — lado servidor
@@ -53,7 +53,7 @@ export async function ventasFudoDelMes(local: LocalFudo, cuenta: CuentaFudo | nu
   let completo = false
   for (let n = 1; n <= MAX_PAGINAS; n++) {
     const r = await pedir<Pagina>(
-      `/sales?filter[createdAt]=${filtro}&include=payments.paymentMethod&sort=createdAt&page[size]=${TAM_PAGINA}&page[number]=${n}`,
+      `/sales?filter[createdAt]=${filtro}&include=payments.paymentMethod,items.product.productCategory&sort=createdAt&page[size]=${TAM_PAGINA}&page[number]=${n}`,
     )
     const incluidos = new Map((r.included ?? []).map((x) => [`${x.type}|${x.id}`, x]))
     for (const s of r.data ?? []) {
@@ -69,7 +69,20 @@ export async function ventasFudoDelMes(local: LocalFudo, cuenta: CuentaFudo | nu
         const medio = medioId ? incluidos.get(`PaymentMethod|${medioId}`) : undefined
         pagos.push({ medio: String(medio?.attributes?.name ?? 'Sin medio'), importe: Number(p.attributes?.amount ?? 0) })
       }
-      ventas.push({ dia: fechaOperativa(new Date(creada)), total: Number(a.total ?? 0), pagos })
+      const categorias: string[] = []
+      for (const id of ids(s.relationships?.items)) {
+        const item = incluidos.get(`Item|${id}`)
+        if (!item || item.attributes?.canceled) continue
+        const producto = incluidos.get(`Product|${ids(item.relationships?.product)[0]}`)
+        const categoria = incluidos.get(`ProductCategory|${ids(producto?.relationships?.productCategory)[0]}`)
+        if (categoria) categorias.push(String(categoria.attributes?.name ?? ''))
+      }
+      ventas.push({
+        dia: fechaOperativa(new Date(creada)),
+        canal: canalDeVenta({ saleType: String(a.saleType ?? ''), medios: pagos.map((p) => p.medio), categorias }),
+        total: Number(a.total ?? 0),
+        pagos,
+      })
     }
     if ((r.data ?? []).length < TAM_PAGINA) {
       completo = true

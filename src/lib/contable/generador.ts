@@ -6,7 +6,7 @@ import { daCredito, signo } from '@/lib/iva/reglas'
 import { NOMBRE_LOCAL, claveGasto, cruzarCompras, type LocalFudo } from './cruce'
 import { leerCompras, leerDecisiones, leerFudo } from './servidor'
 import { ventasFudoDelMes } from './ventas-servidor'
-import { PV_DE_LOCAL } from './ventas'
+import { CANALES, PV_DE_LOCAL, cobradoPorMedio } from './ventas'
 import { leerAnticipos, leerAnticiposAplicados, leerCoberturas, leerGuardados } from './cuentas-servidor'
 import { pagadoConOrden, pagosQueCuentan, repartirAnticipo } from './ordenes'
 import { cargarPlan, leerConfig, registrarAsiento, type NuevoAsiento, type RenglonAsiento } from './plan-servidor'
@@ -149,20 +149,15 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
   await Promise.all(locales.map(async ({ local, cuenta }) => {
     try {
       const ventas = await ventasFudoDelMes(local, cuenta, periodo, !mesCompleto)
-      const porDia = new Map<string, Map<string, number>>()
-      for (const v of ventas) {
-        if (!enRango(v.dia)) continue
-        const medios = porDia.get(v.dia) ?? new Map<string, number>()
-        for (const p of v.pagos) medios.set(p.medio, (medios.get(p.medio) ?? 0) + p.importe)
-        porDia.set(v.dia, medios)
-      }
-      for (const [dia, medios] of porDia) {
+      const porDia = new Map<string, typeof ventas>()
+      for (const v of ventas) if (enRango(v.dia)) porDia.set(v.dia, [...(porDia.get(v.dia) ?? []), v])
+      for (const [dia, delDia] of porDia) {
         const renglones: RenglonAsiento[] = []
         const sinRegla: string[] = []
-        let salon = 0
-        let peya = 0
-        for (const [medio, importe] of medios) {
-          if (Math.abs(importe) < 0.005) continue
+        const vendido = { salon: 0, take_away: 0, pedidosya: 0 }
+        for (const [medio, porCanal] of cobradoPorMedio(delDia)) {
+          const importe = r2(CANALES.reduce((n, c) => n + porCanal[c], 0))
+          if (CANALES.every((c) => Math.abs(porCanal[c]) < 0.005)) continue
           const c = cuentaMedio('cobro', local, medio, importe)
           if (c === 'ignorar') continue
           if (!c) {
@@ -172,11 +167,17 @@ export async function generarMes(admin: SupabaseClient, periodo: string, opcione
           renglones.push(importe > 0
             ? { cuenta: c, centro_costo: local, debe: importe, detalle: medio }
             : { cuenta: c, centro_costo: local, haber: -importe, detalle: medio })
-          if (normalizar(medio).includes('pedidos ya')) peya += importe
-          else salon += importe
+          vendido.take_away += r2(porCanal.take_away)
+          vendido.pedidosya += r2(porCanal.pedidosya)
+          // El salón se lleva el resto: así las tres cuentas suman justo lo cobrado
+          vendido.salon += importe - r2(porCanal.take_away) - r2(porCanal.pedidosya)
         }
-        if (salon) renglones.push(salon > 0 ? { cuenta: { clave: 'ventas_salon' }, centro_costo: local, haber: salon } : { cuenta: { clave: 'ventas_salon' }, centro_costo: local, debe: -salon })
-        if (peya) renglones.push(peya > 0 ? { cuenta: { clave: 'ventas_pedidosya' }, centro_costo: local, haber: peya } : { cuenta: { clave: 'ventas_pedidosya' }, centro_costo: local, debe: -peya })
+        for (const canal of CANALES) {
+          const importe = r2(vendido[canal])
+          if (!importe) continue
+          const cuenta = { clave: `ventas_${canal}` as const }
+          renglones.push(importe > 0 ? { cuenta, centro_costo: local, haber: importe } : { cuenta, centro_costo: local, debe: -importe })
+        }
         items.push({
           asiento: { fecha: dia, descripcion: `Ventas del día · ${NOMBRE_LOCAL[local]}`, origen: 'venta_dia', origen_id: `${local}:${dia}`, renglones },
           falta: sinRegla.length ? `Falta enseñar a qué cuenta va ${sinRegla.map((m) => `«${m}»`).join(', ')} de ${NOMBRE_LOCAL[local]}` : null,
